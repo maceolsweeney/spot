@@ -41,6 +41,9 @@ const QUEUE_CAPACITY: usize = 256;
 
 pub const WEBSOCKET_PORT: u16 = 5801;
 
+/// Messages queued per WebSocket client before the oldest are dropped.
+const WEBSOCKET_BACKLOG: usize = 16;
+
 struct Segment {
     path: PathBuf,
     start_us: i64,
@@ -185,6 +188,7 @@ impl Recorder {
         foxglove::WebSocketServer::new()
             .name("Spot")
             .context(&self.context)
+            .message_backlog_size(WEBSOCKET_BACKLOG)
             .bind("0.0.0.0", WEBSOCKET_PORT)
             .start()
             .await?;
