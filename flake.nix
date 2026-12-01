@@ -169,6 +169,22 @@
           };
         }
       );
+      devShells = lib.genAttrs [ "aarch64-linux" "x86_64-linux" ] (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          # Link CI's Cargo builds against the same glibc used by OpenCV.
+          vision = pkgs.mkShell {
+            nativeBuildInputs = [
+              pkgs.pkg-config
+              pkgs.rustPlatform.bindgenHook
+            ];
+            buildInputs = [ self.packages.${system}.opencv ];
+          };
+        }
+      );
       apps = forSystems (system: {
         deploy = {
           type = "app";
