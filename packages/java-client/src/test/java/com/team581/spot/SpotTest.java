@@ -26,8 +26,6 @@ import org.junit.jupiter.api.Test;
 class SpotTest {
   private static final AprilTagFieldLayout EMPTY_FIELD = new AprilTagFieldLayout(List.of(), 16, 8);
 
-  // Closed together after all tests: NetworkTableInstance.close() leaves its listener thread
-  // running, and it can steal events from a new instance that reuses the closed one's handles.
   private static final List<NetworkTableInstance> instances = new ArrayList<>();
 
   private NetworkTableInstance nt;
