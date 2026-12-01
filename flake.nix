@@ -182,6 +182,8 @@
               pkgs.rustPlatform.bindgenHook
             ];
             buildInputs = [ self.packages.${system}.opencv ];
+            # On x86_64, Rust's bundled LLD bypasses the Nix linker wrapper that adds runtime library paths.
+            CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C linker-features=-lld";
           };
         }
       );
