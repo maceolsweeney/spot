@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from '@tanstack/react-router';
 import { Download, Pause, Play } from 'lucide-react';
 import { detectionsAt, useReplay, useReplayImages, valueAt } from '../replay';
@@ -45,6 +45,10 @@ function Player({ replay }: { replay: Replay }) {
 		}
 		setPlay(!playing);
 	};
+	const toggleRef = useRef(toggle);
+	useEffect(() => {
+		toggleRef.current = toggle;
+	});
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
 			if (
@@ -54,13 +58,13 @@ function Player({ replay }: { replay: Replay }) {
 				return;
 			}
 			event.preventDefault();
-			toggle();
+			toggleRef.current();
 		};
 		addEventListener('keydown', onKey);
 		return () => {
 			removeEventListener('keydown', onKey);
 		};
-	});
+	}, []);
 
 	return (
 		<>
@@ -77,10 +81,11 @@ function Player({ replay }: { replay: Replay }) {
 						min={0}
 						max={(replay.end - replay.start) / 1e9}
 						step={0.01}
-						value={(time - replay.start) / 1e9}
+						value={[(time - replay.start) / 1e9]}
 						onValueChange={(v) => {
-							if (typeof v === 'number') {
-								setTime(replay.start + v * 1e9);
+							const next = Array.isArray(v) ? v[0] : v;
+							if (typeof next === 'number') {
+								setTime(replay.start + next * 1e9);
 							}
 						}}
 					/>
