@@ -38,11 +38,17 @@ The dashboard SHALL show a camera grid with tag overlays, and a 3D field view sh
 ### Requirement: Camera tuning
 
 The dashboard SHALL let users assign connected devices to camera names, and set each camera's mode, exposure, and gain while watching its live view and detections table.
+For supported exposure and gain controls, the dashboard SHALL offer both a slider and an exact number field that respects the camera's range and step.
 
 #### Scenario: Adding a camera
 
 - **WHEN** a user assigns a newly plugged-in device to a name and adjusts its exposure
 - **THEN** both changes are saved as overrides
+
+#### Scenario: Entering an exact camera setting
+
+- **WHEN** a user changes an exposure or gain value by typing and presses Enter or leaves the field
+- **THEN** a valid value is saved as an override, and an invalid value is flagged without changing the setting
 
 ### Requirement: Setting SWYFT camera serials
 

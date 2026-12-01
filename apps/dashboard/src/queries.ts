@@ -45,10 +45,23 @@ export function useEditOverrides() {
 		...mutation,
 		/** Sets each `[path, value]` pair; `null` removes the key from the robot config. */
 		set: (changes: [string[], Json][], options?: { onSettled?: () => void }) => {
-			mutation.mutate(
-				(overrides) => changes.reduce((next, [path, value]) => setOverride(next, path, value), overrides),
-				options,
-			);
+			const edit: Edit = (overrides) =>
+				changes.reduce((next, [path, value]) => setOverride(next, path, value), overrides);
+			const onSettled = options?.onSettled;
+			if (!onSettled) {
+				mutation.mutate(edit);
+				return;
+			}
+			// Per-call mutate callbacks only notify the latest edit on this observer.
+			void (async () => {
+				try {
+					await mutation.mutateAsync(edit);
+				} catch {
+					// The mutation already reports the error in its state.
+				} finally {
+					onSettled();
+				}
+			})();
 		},
 	};
 }
