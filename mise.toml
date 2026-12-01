@@ -59,7 +59,7 @@ install -m 644 "$iso"/iso/*.iso dist/installer/spot-installer.iso
 """
 
 [tasks."linux-builder"]
-description = "Start the VM that builds Linux outputs on macOS"
+description = "Start the on-demand Linux builder on macOS"
 run = "bash tools/linux-builder.sh"
 
 [tasks."linux-builder:setup"]
@@ -67,7 +67,7 @@ description = "Configure Nix on macOS to build Linux outputs with the linux-buil
 run = "bash tools/linux-builder-setup.sh"
 
 [tasks."linux-builder:stop"]
-description = "Shut down the linux-builder VM"
+description = "Stop the Linux builder and shut down its VM"
 run = "bash tools/linux-builder.sh stop"
 
 [tasks."linux-builder:gc"]

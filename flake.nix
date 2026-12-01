@@ -152,27 +152,12 @@
         }
         // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
           # Remote builder VM for building the Linux outputs on macOS.
-          linux-builder = pkgs.darwin.linux-builder.override {
+          linux-builder = pkgs.darwin.linux-builder-vz.override {
             modules = [
               # Only change the host-side VM settings, so the guest system stays
               # cached and the builder doesn't need a Linux builder to build.
               {
-                options.virtualisation.qemu.drives = lib.mkOption {
-                  # Let the guest's weekly fstrim reclaim space on macOS.
-                  apply = map (
-                    drive:
-                    if drive.name == "root" then
-                      drive
-                      // {
-                        driveExtraOpts = drive.driveExtraOpts // {
-                          discard = "unmap";
-                        };
-                      }
-                    else
-                      drive
-                  );
-                };
-                config.virtualisation = {
+                virtualisation = {
                   cores = 8;
                   darwin-builder = {
                     memorySize = 16 * 1024;
