@@ -65,8 +65,9 @@ jobs:
           extra-conf: |
             keep-derivations = true
             keep-outputs = true
-            # Use the flake's binary cache.
             accept-flake-config = true
+            extra-substituters = https://nix.spot.frc581.com
+            extra-trusted-public-keys = nix.spot.frc581.com-1:mmw20K4h4s91M+Ukc1ZuOB2Su3L5AhfaSFDcU+TTQ4E=
             # Build a path if the cache lists it but no longer has its contents.
             fallback = true
       - run: nix flake check path:. --all-systems --no-build
@@ -150,8 +151,9 @@ jobs:
           extra-conf: |
             keep-derivations = true
             keep-outputs = true
-            # Use the flake's binary cache.
             accept-flake-config = true
+            extra-substituters = https://nix.spot.frc581.com
+            extra-trusted-public-keys = nix.spot.frc581.com-1:mmw20K4h4s91M+Ukc1ZuOB2Su3L5AhfaSFDcU+TTQ4E=
             # Build a path if the cache lists it but no longer has its contents.
             fallback = true
       - name: Prepare cached vision build environment
