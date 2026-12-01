@@ -118,6 +118,20 @@
         let
           pkgs = if system == "aarch64-linux" then host.pkgs else import nixpkgs { inherit system; };
           packages = packageFor pkgs;
+          # Keep the stock guest available from cache to build the configured guest on a new Mac.
+          bootstrapBuilder = pkgs.darwin.linux-builder-vz.override {
+            modules = [
+              {
+                virtualisation = {
+                  cores = 8;
+                  darwin-builder = {
+                    memorySize = 16 * 1024;
+                    diskSize = 40 * 1024;
+                  };
+                };
+              }
+            ];
+          };
         in
         {
           default = packages.spot;
@@ -152,21 +166,24 @@
         }
         // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
           # Remote builder VM for building the Linux outputs on macOS.
-          linux-builder = pkgs.darwin.linux-builder-vz.override {
-            modules = [
-              # Only change the host-side VM settings, so the guest system stays
-              # cached and the builder doesn't need a Linux builder to build.
-              {
-                virtualisation = {
-                  cores = 8;
-                  darwin-builder = {
-                    memorySize = 16 * 1024;
-                    diskSize = 40 * 1024;
+          linux-builder =
+            (bootstrapBuilder.override (previous: {
+              modules = previous.modules ++ [
+                {
+                  nix.settings = {
+                    extra-substituters = [ "https://nix.spot.frc581.com" ];
+                    extra-trusted-public-keys = [
+                      "nix.spot.frc581.com-1:mmw20K4h4s91M+Ukc1ZuOB2Su3L5AhfaSFDcU+TTQ4E="
+                    ];
                   };
+                }
+              ];
+            })).overrideAttrs
+              (previous: {
+                passthru = previous.passthru // {
+                  bootstrap = bootstrapBuilder;
                 };
-              }
-            ];
-          };
+              });
         }
       );
       devShells = lib.genAttrs [ "aarch64-linux" "x86_64-linux" ] (
