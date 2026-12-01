@@ -7,7 +7,7 @@
 		"check": "astro sync && tsc --noEmit --runExternalCode",
 		"build": "pnpm check && NODE_ENV=production astro build",
 		"build:jetson": "DOCS_TARGET=jetson NODE_ENV=production astro build",
-		"generate:schema": "cargo run -q --manifest-path ../vision/Cargo.toml -- config-schema > public/spot-config.schema.json && oxfmt public/spot-config.schema.json",
+		"generate:schema": "tmp=$(mktemp -d public/.schema.XXXXXX) && trap 'rm -rf \"$tmp\"' EXIT && cargo run -q --manifest-path ../vision/Cargo.toml -- config-schema > \"$tmp/spot-config.schema.json\" && oxfmt \"$tmp/spot-config.schema.json\" && mv \"$tmp/spot-config.schema.json\" public/spot-config.schema.json",
 		"preview": "astro preview --host 127.0.0.1 --port 5814",
 		"format": "oxfmt --check",
 		"format:fix": "oxfmt",

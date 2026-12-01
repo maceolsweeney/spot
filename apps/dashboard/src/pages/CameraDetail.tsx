@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Link, useParams } from '@tanstack/react-router';
 import type { ControlRange } from '../api';
 import type { Json } from '../overrides';
@@ -9,13 +9,14 @@ import { DataList, ErrorText, PageTitle, Panel, StateBadge } from '../components
 import { fmt } from '../format';
 import { LiveView } from '../components/LiveView';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Slider } from '@/components/ui/slider';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
-/** A device control slider; unset means the camera's default. */
-function ControlSlider({
+/** A numeric device control; unset means the camera's default. */
+function NumericControl({
 	label,
 	range,
 	value,
@@ -26,7 +27,9 @@ function ControlSlider({
 	value: number | null | undefined;
 	onChange: (value: number | null, done: () => void) => void;
 }) {
-	const [draft, setDraft] = useState<number>();
+	const id = useId();
+	const [draft, setDraft] = useState<{ value: number | null }>();
+	const [entry, setEntry] = useState<{ text: string; error?: string }>();
 	if (!range) {
 		return (
 			<div className="flex flex-col gap-2">
@@ -35,54 +38,117 @@ function ControlSlider({
 			</div>
 		);
 	}
-	const shown = draft ?? value ?? range.default;
+	const current = draft ? draft.value : value;
+	const shown = current ?? range.default;
+	const step = range.step || 1;
+	const commit = (next: number | null) => {
+		const pending = { value: next };
+		setEntry(undefined);
+		setDraft(pending);
+		onChange(next, () => {
+			setDraft((latest) => (latest === pending ? undefined : latest));
+		});
+	};
+	const commitEntry = (input: HTMLInputElement) => {
+		if (!entry) {
+			return;
+		}
+		if (!input.validity.valid) {
+			setEntry({ text: input.value, error: input.validationMessage });
+			return;
+		}
+		if (input.valueAsNumber === shown) {
+			setEntry(undefined);
+		} else {
+			commit(input.valueAsNumber);
+		}
+	};
+	const labelId = `${id}-label`;
+	const errorId = `${id}-error`;
 	return (
 		<div className="flex flex-col gap-2">
 			<div className="flex items-center justify-between gap-2">
-				<Label>{label}</Label>
-				<span className="text-sm">
-					{shown}
-					{value == null && draft === undefined ? <span className="text-muted-foreground"> (default)</span> : null}
-				</span>
+				<Label id={labelId} htmlFor={id}>
+					{label}
+				</Label>
+				{current == null && !entry ? <span className="text-sm text-muted-foreground">Default</span> : null}
 			</div>
 			<div className="flex items-center gap-3">
 				<Slider
+					aria-labelledby={labelId}
 					min={range.min}
 					max={range.max}
-					step={range.step || 1}
-					value={shown}
+					step={step}
+					value={[shown]}
 					onValueChange={(v) => {
-						if (typeof v === 'number') {
-							setDraft(v);
+						const next = Array.isArray(v) ? v[0] : v;
+						if (typeof next === 'number') {
+							setEntry(undefined);
+							setDraft({ value: next });
 						}
 					}}
 					onValueCommitted={(v) => {
-						if (typeof v === 'number') {
-							onChange(v, () => {
-								setDraft(undefined);
-							});
+						const next = Array.isArray(v) ? v[0] : v;
+						if (typeof next === 'number') {
+							commit(next);
+						}
+					}}
+				/>
+				<Input
+					id={id}
+					type="number"
+					className="w-24 shrink-0 tabular-nums"
+					min={range.min}
+					max={range.max}
+					step={step}
+					required
+					value={entry?.text ?? shown}
+					aria-invalid={Boolean(entry?.error)}
+					aria-describedby={entry?.error ? errorId : undefined}
+					onChange={(e) => {
+						setEntry({ text: e.currentTarget.value });
+					}}
+					onBlur={(e) => {
+						commitEntry(e.currentTarget);
+					}}
+					onKeyDown={(e) => {
+						if (e.nativeEvent.isComposing) {
+							return;
+						}
+						if (e.key === 'Enter') {
+							e.preventDefault();
+							commitEntry(e.currentTarget);
+						} else if (e.key === 'Escape') {
+							setEntry(undefined);
 						}
 					}}
 				/>
 				<Button
 					variant="outline"
 					size="sm"
-					disabled={value == null}
+					disabled={current == null}
 					onClick={() => {
-						onChange(null, () => {});
+						commit(null);
 					}}
 				>
 					Reset
 				</Button>
 			</div>
+			{entry?.error ? (
+				<p id={errorId} role="alert" className="text-sm text-destructive">
+					{entry.error}
+				</p>
+			) : null}
 		</div>
 	);
 }
 
 function Settings({ name }: { name: string }) {
 	const edit = useEditOverrides();
-	const camera = useConfig().data?.config?.cameras?.[name];
-	const device = useDevices().data?.find((d) => d.camera === name);
+	const config = useConfig();
+	const devices = useDevices();
+	const camera = config.data?.config?.cameras?.[name];
+	const device = devices.data?.find((d) => d.camera === name);
 	const controls = camera?.controls ?? {};
 	const mode = camera?.mode ?? '';
 	const modes = device?.modes.includes(mode) || !mode ? (device?.modes ?? []) : [mode, ...(device?.modes ?? [])];
@@ -125,7 +191,7 @@ function Settings({ name }: { name: string }) {
 					<NativeSelectOption value="aperture_priority">Aperture priority</NativeSelectOption>
 				</NativeSelect>
 			</div>
-			<ControlSlider
+			<NumericControl
 				label="Exposure"
 				range={range('exposure_time_absolute')}
 				value={controls.exposure_time_absolute}
@@ -133,7 +199,7 @@ function Settings({ name }: { name: string }) {
 					set(['controls', 'exposure_time_absolute'], v, done);
 				}}
 			/>
-			<ControlSlider
+			<NumericControl
 				label="Gain"
 				range={range('gain')}
 				value={controls.gain}
@@ -141,7 +207,7 @@ function Settings({ name }: { name: string }) {
 					set(['controls', 'gain'], v, done);
 				}}
 			/>
-			<ErrorText error={edit.error} />
+			<ErrorText error={edit.error ?? config.error ?? devices.error} />
 		</Panel>
 	);
 }
@@ -219,8 +285,8 @@ export default function CameraDetail() {
 			<PageTitle>{name}</PageTitle>
 			<div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
 				<div className="flex min-w-0 flex-col gap-6">
-					<LiveView camera={name} />
-					<Detections name={name} />
+					<LiveView key={name} camera={name} />
+					<Detections key={name} name={name} />
 				</div>
 				<div className="flex flex-col gap-6">
 					<Panel title="Status">
@@ -238,7 +304,7 @@ export default function CameraDetail() {
 							}}
 						/>
 					</Panel>
-					<Settings name={name} />
+					<Settings key={name} name={name} />
 				</div>
 			</div>
 		</>

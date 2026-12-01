@@ -207,10 +207,11 @@ function SessionPanel({ session }: { session: Session }) {
 	const solve = $api.useMutation('post', '/api/calibration/{camera}/solve', { onSuccess: setSession });
 	const stop = $api.useMutation('delete', '/api/calibration/{camera}', {
 		onSuccess: () => {
+			void queryClient.cancelQueries({ queryKey: sessionKey(session.camera) });
 			queryClient.removeQueries({ queryKey: sessionKey(session.camera) });
 		},
 	});
-	const busy = capturing.isPending || solve.isPending;
+	const busy = capturing.isPending || solve.isPending || stop.isPending;
 	const { solution } = session;
 	const resolution = `${session.width}x${session.height}`;
 	const progress = Math.round(session.coverage.progress * 100);
@@ -251,6 +252,7 @@ function SessionPanel({ session }: { session: Session }) {
 				</Button>
 				<Button
 					variant="ghost"
+					disabled={busy}
 					onClick={() => {
 						stop.mutate(cameraParams(session.camera));
 					}}
@@ -258,7 +260,7 @@ function SessionPanel({ session }: { session: Session }) {
 					End session
 				</Button>
 			</div>
-			<ErrorText error={capturing.error ?? solve.error} />
+			<ErrorText error={capturing.error ?? solve.error ?? stop.error} />
 			{solution ? (
 				<Panel title={solution.accepted ? 'Calibration ready' : 'Calibration error is too high'}>
 					<DataList
@@ -277,7 +279,7 @@ function SessionPanel({ session }: { session: Session }) {
 							disabled={overrides.isPending}
 							onClick={() => {
 								overrides.set([[['cameras', session.camera, 'calibrations', resolution], solution.calibration]], {
-									onSettled: () => {
+									onSuccess: () => {
 										stop.mutate(cameraParams(session.camera));
 									},
 								});
@@ -297,17 +299,38 @@ function SessionPanel({ session }: { session: Session }) {
 	);
 }
 
+function StartPanel({ camera }: { camera: string }) {
+	const start = $api.useMutation('post', '/api/calibration/{camera}', { onSuccess: setSession });
+	return (
+		<>
+			<p className="text-sm text-muted-foreground">
+				Calibrate at the mode the camera will run in. Once started, views are captured automatically as you move the
+				board, so keep it flat and move it slowly.
+			</p>
+			<Button
+				className="self-start"
+				disabled={start.isPending}
+				onClick={() => {
+					start.mutate(cameraParams(camera));
+				}}
+			>
+				Start calibrating {camera}
+			</Button>
+			<ErrorText error={start.error} />
+		</>
+	);
+}
+
 export default function Calibration() {
 	const status = useStatus();
 	const settings = useSettings();
 	const cameras = status.data?.cameras ?? [];
 	const [camera, setCamera] = useState('');
-	const selected = camera || cameras[0]?.name || '';
+	const selected = cameras.some((c) => c.name === camera) ? camera : (cameras[0]?.name ?? '');
 	const session = $api.useQuery('get', '/api/calibration/{camera}', cameraParams(selected), {
 		enabled: Boolean(selected),
 		refetchInterval: 500,
 	});
-	const start = $api.useMutation('post', '/api/calibration/{camera}', { onSuccess: setSession });
 	return (
 		<>
 			<PageTitle>Calibration</PageTitle>
@@ -332,24 +355,9 @@ export default function Calibration() {
 					{selected ? (
 						session.data && !session.isError ? (
 							// No session is a normal state (the service answers 409), not an error.
-							<SessionPanel session={session.data} />
+							<SessionPanel key={session.data.camera} session={session.data} />
 						) : (
-							<>
-								<p className="text-sm text-muted-foreground">
-									Calibrate at the mode the camera will run in. Once started, views are captured automatically as you
-									move the board, so keep it flat and move it slowly.
-								</p>
-								<Button
-									className="self-start"
-									disabled={start.isPending}
-									onClick={() => {
-										start.mutate(cameraParams(selected));
-									}}
-								>
-									Start calibrating {selected}
-								</Button>
-								<ErrorText error={start.error} />
-							</>
+							<StartPanel key={selected} camera={selected} />
 						)
 					) : (
 						<p className="text-sm text-muted-foreground">Name a camera before calibrating it.</p>

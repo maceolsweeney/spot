@@ -5,15 +5,10 @@
     # pnpm2nix has one nested attribute lookup per lockfile line, which
     # Determinate Nix 3.24.3 and later count toward the evaluation limit.
     max-call-depth = 20000;
-    # CI uploads what it builds from main here.
-    extra-substituters = [ "https://nix.spot.frc581.com" ];
-    extra-trusted-public-keys = [
-      "nix.spot.frc581.com-1:mmw20K4h4s91M+Ukc1ZuOB2Su3L5AhfaSFDcU+TTQ4E="
-    ];
   };
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     pnpm2nix = {
       url = "github:mnixry/pnpm2nix-pure";
       flake = false;
@@ -118,6 +113,20 @@
         let
           pkgs = if system == "aarch64-linux" then host.pkgs else import nixpkgs { inherit system; };
           packages = packageFor pkgs;
+          # Keep the stock guest available from cache to build the configured guest on a new Mac.
+          bootstrapBuilder = pkgs.darwin.linux-builder-vz.override {
+            modules = [
+              {
+                virtualisation = {
+                  cores = 8;
+                  darwin-builder = {
+                    memorySize = 16 * 1024;
+                    diskSize = 40 * 1024;
+                  };
+                };
+              }
+            ];
+          };
         in
         {
           default = packages.spot;
@@ -152,35 +161,41 @@
         }
         // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
           # Remote builder VM for building the Linux outputs on macOS.
-          linux-builder = pkgs.darwin.linux-builder.override {
-            modules = [
-              # Only change the host-side VM settings, so the guest system stays
-              # cached and the builder doesn't need a Linux builder to build.
-              {
-                options.virtualisation.qemu.drives = lib.mkOption {
-                  # Let the guest's weekly fstrim reclaim space on macOS.
-                  apply = map (
-                    drive:
-                    if drive.name == "root" then
-                      drive
-                      // {
-                        driveExtraOpts = drive.driveExtraOpts // {
-                          discard = "unmap";
-                        };
-                      }
-                    else
-                      drive
-                  );
-                };
-                config.virtualisation = {
-                  cores = 8;
-                  darwin-builder = {
-                    memorySize = 16 * 1024;
-                    diskSize = 40 * 1024;
+          linux-builder =
+            (bootstrapBuilder.override (previous: {
+              modules = previous.modules ++ [
+                {
+                  nix.settings = {
+                    extra-substituters = [ "https://nix.spot.frc581.com" ];
+                    extra-trusted-public-keys = [
+                      "nix.spot.frc581.com-1:mmw20K4h4s91M+Ukc1ZuOB2Su3L5AhfaSFDcU+TTQ4E="
+                    ];
                   };
+                }
+              ];
+            })).overrideAttrs
+              (previous: {
+                passthru = previous.passthru // {
+                  bootstrap = bootstrapBuilder;
                 };
-              }
+              });
+        }
+      );
+      devShells = lib.genAttrs [ "aarch64-linux" "x86_64-linux" ] (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          # Link CI's Cargo builds against the same glibc used by OpenCV.
+          vision = pkgs.mkShell {
+            nativeBuildInputs = [
+              pkgs.pkg-config
+              pkgs.rustPlatform.bindgenHook
             ];
+            buildInputs = [ self.packages.${system}.opencv ];
+            # On x86_64, Rust's bundled LLD bypasses the Nix linker wrapper that adds runtime library paths.
+            CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C linker-features=-lld";
           };
         }
       );
