@@ -8,19 +8,26 @@
 //! Far tags barely constrain height and tilt, so a physically wrong pose can fit the pixels
 //! slightly better than the real one (ex. 0.8 m underground and pitched 10°). The prior breaks
 //! those near-ties, while tags that clearly show a real tilt or height still win.
+//!
+//! Each tag's pixel residuals are whitened by its corners' covariance from the detector, so the
+//! inverse Gauss-Newton Hessian at a minimum is the pose's covariance, prior included.
 
 use std::f64::consts::{PI, TAU};
 
 use nalgebra::{
-    Isometry3, Matrix2, Matrix3, Matrix6, Point3, UnitQuaternion, Vector2, Vector3, Vector6,
+    Isometry3, Matrix2, Matrix3, Matrix6, Point3, SVector, UnitQuaternion, Vector2, Vector3,
+    Vector6,
 };
 
+use crate::apriltag::CornerCovariance;
 use crate::config::Calibration;
 
 /// One tag's corners: detected pixels and field positions, in detector order.
 pub struct TagObservation {
     pub id: u32,
     pub pixels: [[f64; 2]; 4],
+    /// Covariance of `pixels` in pixels², ordered x0, y0, x1, y1, ...
+    pub covariance: CornerCovariance,
     pub field: [Point3<f64>; 4],
 }
 
@@ -30,6 +37,9 @@ pub struct Candidate {
     pub pose: Isometry3<f64>,
     /// RMS corner reprojection error in pixels.
     pub error: f64,
+    /// One standard deviation of x and y in meters and yaw in radians, from the solver's
+    /// covariance with z, roll, and pitch marginalized out.
+    pub std_devs: Vector3<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -76,6 +86,41 @@ pub fn undistort(pixel: [f64; 2], k: &Calibration) -> Option<Vector2<f64>> {
     None
 }
 
+/// OpenCV's distortion of a normalized pinhole point.
+fn distort_normalized(p: Vector2<f64>, k: &Calibration) -> Vector2<f64> {
+    let [k1, k2, p1, p2, k3] = k.distortion;
+    let r2 = p.norm_squared();
+    let radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3));
+    Vector2::new(
+        p.x * radial + 2.0 * p1 * p.x * p.y + p2 * (r2 + 2.0 * p.x * p.x),
+        p.y * radial + p1 * (r2 + 2.0 * p.y * p.y) + 2.0 * p2 * p.x * p.y,
+    )
+}
+
+/// Inverse Cholesky factor of a tag's residual covariance. Residuals are undistorted pixels
+/// (normalized coordinates times focal length), so each corner's pixel covariance is mapped
+/// through the inverse of the distortion's Jacobian at its undistorted point.
+fn whitening(
+    covariance: &CornerCovariance,
+    undistorted: &[Vector2<f64>],
+    k: &Calibration,
+) -> Option<CornerCovariance> {
+    const H: f64 = 1e-6;
+    let focal = Matrix2::new(k.fx, 0.0, 0.0, k.fy);
+    let mut jacobian = CornerCovariance::zeros();
+    for (i, &p) in undistorted.iter().enumerate() {
+        let dx = distort_normalized(p + Vector2::new(H, 0.0), k)
+            - distort_normalized(p - Vector2::new(H, 0.0), k);
+        let dy = distort_normalized(p + Vector2::new(0.0, H), k)
+            - distort_normalized(p - Vector2::new(0.0, H), k);
+        // Observed pixels per undistorted residual pixel.
+        let distortion =
+            focal * Matrix2::from_columns(&[dx, dy]) / (2.0 * H) * focal.try_inverse()?;
+        jacobian.fixed_view_mut::<2, 2>(2 * i, 2 * i).copy_from(&distortion.try_inverse()?);
+    }
+    (jacobian * covariance * jacobian.transpose()).cholesky()?.l().try_inverse()
+}
+
 /// WPILib camera axes (+X forward, +Y left, +Z up) to optical axes (+X right, +Y down, +Z forward).
 const OPTICAL: Matrix3<f64> = Matrix3::new(0.0, -1.0, 0.0, 0.0, 0.0, -1.0, 1.0, 0.0, 0.0);
 
@@ -88,6 +133,8 @@ struct Problem {
     mount_rotation: Matrix3<f64>,
     mount_offset: Vector3<f64>,
     focal: Vector2<f64>,
+    /// Per tag, the inverse Cholesky factor of its pixel residuals' covariance.
+    whiten: Vec<CornerCovariance>,
 }
 
 /// One standard deviation of the floor prior. Pixel residuals are roughly 1 px, so a robot
@@ -126,11 +173,11 @@ impl Problem {
         normal.try_inverse().map(|inverse| inverse * rhs)
     }
 
-    /// Pixel residuals followed by the floor prior, or `None` if any corner is behind the camera.
-    fn residuals(&self, params: &Params) -> Option<Vec<f64>> {
+    /// Undistorted pixel residuals, or `None` if any corner is behind the camera.
+    fn pixel_residuals(&self, params: &Params) -> Option<Vec<f64>> {
         let (a, c) = self.transform(&rotation(params));
         let t = Vector3::new(params[0], params[1], params[2]);
-        let mut residuals = Vec::with_capacity(self.field.len() * 2 + 3);
+        let mut residuals = Vec::with_capacity(self.field.len() * 2);
         for (p, uv) in self.field.iter().zip(&self.image) {
             let o = a * (p - t) - c;
             if o.z <= 1e-6 {
@@ -139,49 +186,101 @@ impl Problem {
             residuals.push((o.x / o.z - uv.x) * self.focal.x);
             residuals.push((o.y / o.z - uv.y) * self.focal.y);
         }
-        residuals.push(params[2] / FLOOR_HEIGHT_SIGMA);
-        residuals.push(params[3] / FLOOR_TILT_SIGMA);
-        residuals.push(params[4] / FLOOR_TILT_SIGMA);
         Some(residuals)
     }
 
-    fn cost(&self, params: &Params) -> f64 {
-        self.residuals(params).map_or(f64::INFINITY, |r| r.iter().map(|v| v * v).sum())
+    /// Calls `f` with each whitened pixel residual, then the floor prior, in order. Returns
+    /// `false`, possibly after some calls, if any corner is behind the camera.
+    fn each_residual(&self, params: &Params, mut f: impl FnMut(f64)) -> bool {
+        let (a, c) = self.transform(&rotation(params));
+        let t = Vector3::new(params[0], params[1], params[2]);
+        let tags = self.field.as_chunks::<4>().0.iter().zip(self.image.as_chunks::<4>().0);
+        for ((field, image), whiten) in tags.zip(&self.whiten) {
+            let mut pixels = SVector::<f64, 8>::zeros();
+            for (i, (p, uv)) in field.iter().zip(image).enumerate() {
+                let o = a * (p - t) - c;
+                if o.z <= 1e-6 {
+                    return false;
+                }
+                pixels[2 * i] = (o.x / o.z - uv.x) * self.focal.x;
+                pixels[2 * i + 1] = (o.y / o.z - uv.y) * self.focal.y;
+            }
+            (whiten * pixels).iter().for_each(|&r| f(r));
+        }
+        f(params[2] / FLOOR_HEIGHT_SIGMA);
+        f(params[3] / FLOOR_TILT_SIGMA);
+        f(params[4] / FLOOR_TILT_SIGMA);
+        true
     }
 
-    /// RMS corner reprojection error in pixels, without the prior.
+    /// Fills `out` with the residuals, or returns `false` if any corner is behind the camera.
+    fn residuals(&self, params: &Params, out: &mut Vec<f64>) -> bool {
+        out.clear();
+        self.each_residual(params, |r| out.push(r))
+    }
+
+    fn cost(&self, params: &Params) -> f64 {
+        let mut cost = 0.0;
+        if self.each_residual(params, |r| cost += r * r) { cost } else { f64::INFINITY }
+    }
+
+    /// RMS corner reprojection error in pixels, unweighted and without the prior.
     fn pixel_error(&self, params: &Params) -> f64 {
-        self.residuals(params).map_or(f64::INFINITY, |r| {
-            let pixels = &r[..self.field.len() * 2];
-            (pixels.iter().map(|v| v * v).sum::<f64>() / self.field.len() as f64).sqrt()
+        self.pixel_residuals(params).map_or(f64::INFINITY, |r| {
+            (r.iter().map(|v| v * v).sum::<f64>() / self.field.len() as f64).sqrt()
         })
     }
 
-    fn refine(&self, mut params: Params) -> Params {
+    /// `JᵀJ` and `Jᵀr` of the residuals, with a central-difference Jacobian, or `None` if a
+    /// corner goes behind the camera.
+    fn normal_equations(
+        &self,
+        params: &Params,
+        buffers: &mut Buffers,
+    ) -> Option<(Matrix6<f64>, Vector6<f64>)> {
+        let Buffers { r, plus: rp, minus: rm, jacobian } = buffers;
+        if !self.residuals(params, r) {
+            return None;
+        }
+        let steps = [1e-6, 1e-6, 1e-6, 1e-7, 1e-7, 1e-7];
+        jacobian.clear();
+        jacobian.resize(r.len(), [0.0; 6]);
+        for k in 0..6 {
+            let (mut plus, mut minus) = (*params, *params);
+            plus[k] += steps[k];
+            minus[k] -= steps[k];
+            if !self.residuals(&plus, rp) || !self.residuals(&minus, rm) {
+                return None;
+            }
+            for i in 0..r.len() {
+                jacobian[i][k] = (rp[i] - rm[i]) / (2.0 * steps[k]);
+            }
+        }
+        let mut jtj = Matrix6::zeros();
+        let mut jtr = Vector6::zeros();
+        for (row, ri) in jacobian.iter().zip(r.iter()) {
+            let j = Vector6::from(*row);
+            jtj += j * j.transpose();
+            jtr += j * *ri;
+        }
+        Some((jtj, jtr))
+    }
+
+    /// Standard deviations of x, y, and yaw at a minimum. The residuals are whitened, so the
+    /// inverse of `JᵀJ` is the parameters' covariance, and its diagonal holds each one's marginal
+    /// variance.
+    fn std_devs(&self, params: &Params, buffers: &mut Buffers) -> Option<Vector3<f64>> {
+        let covariance = self.normal_equations(params, buffers)?.0.try_inverse()?;
+        Some(
+            Vector3::new(covariance[(0, 0)], covariance[(1, 1)], covariance[(5, 5)]).map(f64::sqrt),
+        )
+    }
+
+    fn refine(&self, mut params: Params, buffers: &mut Buffers) -> Params {
         let mut cost = self.cost(&params);
         let mut lambda = 1e-3;
         for _ in 0..50 {
-            let Some(r) = self.residuals(&params) else { break };
-            let steps = [1e-6, 1e-6, 1e-6, 1e-7, 1e-7, 1e-7];
-            let mut jacobian = vec![[0.0; 6]; r.len()];
-            for k in 0..6 {
-                let (mut plus, mut minus) = (params, params);
-                plus[k] += steps[k];
-                minus[k] -= steps[k];
-                let (Some(rp), Some(rm)) = (self.residuals(&plus), self.residuals(&minus)) else {
-                    return params;
-                };
-                for i in 0..r.len() {
-                    jacobian[i][k] = (rp[i] - rm[i]) / (2.0 * steps[k]);
-                }
-            }
-            let mut jtj = Matrix6::zeros();
-            let mut jtr = Vector6::zeros();
-            for (row, ri) in jacobian.iter().zip(&r) {
-                let j = Vector6::from(*row);
-                jtj += j * j.transpose();
-                jtr += j * *ri;
-            }
+            let Some((jtj, jtr)) = self.normal_equations(&params, buffers) else { break };
             let mut improved = false;
             while lambda < 1e8 {
                 let mut damped = jtj;
@@ -210,6 +309,15 @@ impl Problem {
     }
 }
 
+/// Residual and Jacobian buffers reused across a solve's evaluations.
+#[derive(Default)]
+struct Buffers {
+    r: Vec<f64>,
+    plus: Vec<f64>,
+    minus: Vec<f64>,
+    jacobian: Vec<[f64; 6]>,
+}
+
 const SWEEP_STEPS: usize = 72;
 /// An alternate must explain the corners nearly as well as the primary to be reported.
 const MAX_ALTERNATE_ERROR_RATIO: f64 = 3.0;
@@ -224,15 +332,22 @@ pub fn solve(
     if tags.is_empty() {
         return None;
     }
+    let image: Vec<Vector2<f64>> = tags
+        .iter()
+        .flat_map(|t| t.pixels.map(|p| undistort(p, calibration)))
+        .collect::<Option<_>>()?;
+    let whiten = tags
+        .iter()
+        .zip(image.as_chunks::<4>().0)
+        .map(|(t, uv)| whitening(&t.covariance, uv, calibration))
+        .collect::<Option<_>>()?;
     let problem = Problem {
         field: tags.iter().flat_map(|t| t.field.map(|p| p.coords)).collect(),
-        image: tags
-            .iter()
-            .flat_map(|t| t.pixels.map(|p| undistort(p, calibration)))
-            .collect::<Option<_>>()?,
+        image,
         mount_rotation: OPTICAL * mount.rotation.to_rotation_matrix().matrix().transpose(),
         mount_offset: mount.translation.vector,
         focal: Vector2::new(calibration.fx, calibration.fy),
+        whiten,
     };
 
     let sweep: Vec<(Params, f64)> = (0..SWEEP_STEPS)
@@ -260,8 +375,9 @@ pub fn solve(
 
     // (params, cost with the prior, pixel error)
     let mut candidates: Vec<(Params, f64, f64)> = Vec::new();
+    let mut buffers = Buffers::default();
     for (seed, _) in seeds.into_iter().take(4) {
-        let params = problem.refine(*seed);
+        let params = problem.refine(*seed, &mut buffers);
         let cost = problem.cost(&params);
         if !cost.is_finite() {
             continue;
@@ -277,18 +393,22 @@ pub fn solve(
         }
     }
     candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
-    let to_candidate = |(params, _, error): &(Params, f64, f64)| Candidate {
-        pose: Isometry3::from_parts(
-            Vector3::new(params[0], params[1], params[2]).into(),
-            rotation(params),
-        ),
-        error: *error,
+    // Only reported candidates need standard deviations.
+    let mut to_candidate = |(params, _, error): &(Params, f64, f64)| {
+        Some(Candidate {
+            pose: Isometry3::from_parts(
+                Vector3::new(params[0], params[1], params[2]).into(),
+                rotation(params),
+            ),
+            error: *error,
+            std_devs: problem.std_devs(params, &mut buffers)?,
+        })
     };
-    let primary = to_candidate(candidates.first()?);
+    let primary = to_candidate(candidates.first()?)?;
     let alternate = candidates
         .get(1)
         .filter(|(.., error)| *error <= MAX_ALTERNATE_ERROR_RATIO * primary.error.max(1.0))
-        .map(to_candidate);
+        .and_then(&mut to_candidate);
 
     let camera = primary.pose * mount;
     let average_tag_distance = tags
@@ -349,7 +469,8 @@ mod tests {
 
     fn observe(id: u32, tag: Isometry3<f64>, camera: &Isometry3<f64>) -> TagObservation {
         let field = tag_corners(&tag, TAG_SIZE);
-        TagObservation { id, pixels: field.map(|p| project(&p, camera, &calibration())), field }
+        let pixels = field.map(|p| project(&p, camera, &calibration()));
+        TagObservation { id, pixels, covariance: CornerCovariance::identity(), field }
     }
 
     fn facing(x: f64, y: f64, z: f64, yaw_deg: f64) -> Isometry3<f64> {
@@ -414,37 +535,50 @@ mod tests {
             ..Default::default()
         }
         .isometry();
-        let tag = |id, y, pixels| TagObservation {
+        let tag = |id, y, pixels, sharp: bool| TagObservation {
             id,
             pixels,
+            // One pixel of independent corner noise, which the floor prior's weight was chosen
+            // against, or tight noise from sharp edges plus the shared edge bias.
+            covariance: if sharp {
+                CornerCovariance::identity() * 0.0125 + crate::apriltag::edge_bias(&pixels).unwrap()
+            } else {
+                CornerCovariance::identity()
+            },
             field: tag_corners(&Isometry3::translation(0.007747, y, 0.55245), 0.1651),
         };
-        let tags = [
-            tag(
-                29,
-                0.6659626,
-                [
-                    [313.7897644042969, 366.0027770996092],
-                    [332.9158325195313, 366.0675964355469],
-                    [333.40338134765625, 346.87905883789074],
-                    [314.0379943847656, 346.49871826171875],
-                ],
-            ),
-            tag(
-                30,
-                1.0977626,
-                [
-                    [365.49176025390625, 366.7007141113281],
-                    [384.98632812499994, 366.7386779785156],
-                    [384.40216064453125, 346.83721923828125],
-                    [365.1754455566407, 346.60433959960943],
-                ],
-            ),
-        ];
-        let primary = solve(&tags, &calibration, &mount, (640, 480)).unwrap().primary;
-        let (roll, pitch, _) = primary.pose.rotation.euler_angles();
-        assert!(primary.pose.translation.z.abs() < 0.1, "{primary:?}");
-        assert!(roll.abs().max(pitch.abs()) < 2f64.to_radians(), "{primary:?}");
+        let tags = |sharp| {
+            [
+                tag(
+                    29,
+                    0.6659626,
+                    [
+                        [313.7897644042969, 366.0027770996092],
+                        [332.9158325195313, 366.0675964355469],
+                        [333.40338134765625, 346.87905883789074],
+                        [314.0379943847656, 346.49871826171875],
+                    ],
+                    sharp,
+                ),
+                tag(
+                    30,
+                    1.0977626,
+                    [
+                        [365.49176025390625, 366.7007141113281],
+                        [384.98632812499994, 366.7386779785156],
+                        [384.40216064453125, 346.83721923828125],
+                        [365.1754455566407, 346.60433959960943],
+                    ],
+                    sharp,
+                ),
+            ]
+        };
+        for sharp in [false, true] {
+            let primary = solve(&tags(sharp), &calibration, &mount, (640, 480)).unwrap().primary;
+            let (roll, pitch, _) = primary.pose.rotation.euler_angles();
+            assert!(primary.pose.translation.z.abs() < 0.1, "{primary:?}");
+            assert!(roll.abs().max(pitch.abs()) < 2f64.to_radians(), "{primary:?}");
+        }
     }
 
     #[test]
@@ -456,5 +590,61 @@ mod tests {
         let estimate = solve(&tags, &calibration(), &mount, (1280, 800)).unwrap();
         let close = |c: &Candidate| (c.pose.inverse() * robot).translation.vector.norm() < 1e-4;
         assert!(close(&estimate.primary) || estimate.alternate.as_ref().is_some_and(close));
+    }
+
+    /// The reported standard deviations match the scatter of estimates from noisy corners.
+    #[test]
+    fn std_devs_match_estimates_from_noisy_corners() {
+        let mount = crate::config::Mount { z: 0.5, pitch: -15.0, ..Default::default() }.isometry();
+        let robot = facing(2.5, 0.3, 0.0, 170.0);
+        let camera = robot * mount;
+        let clean = [
+            observe(1, facing(0.0, 0.0, 0.8, 0.0), &camera),
+            observe(2, facing(0.0, 1.2, 0.5, 0.0), &camera),
+        ];
+        let sigma = 0.5;
+        let covariance = CornerCovariance::identity() * sigma * sigma;
+        // Deterministic standard normal samples (xorshift and Box-Muller).
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut uniform = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            ((state >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+        };
+        let mut normal =
+            move || (-2.0 * uniform().ln()).sqrt() * (std::f64::consts::TAU * uniform()).cos();
+        let solve_with = |pixels: &dyn Fn(&TagObservation) -> [[f64; 2]; 4]| {
+            let tags: Vec<TagObservation> = clean
+                .iter()
+                .map(|t| TagObservation { id: t.id, pixels: pixels(t), covariance, field: t.field })
+                .collect();
+            solve(&tags, &calibration(), &mount, (1280, 800)).unwrap().primary
+        };
+        let predicted = solve_with(&|t| t.pixels).std_devs;
+        let runs = 400;
+        let samples: Vec<Vector3<f64>> = (0..runs)
+            .map(|_| {
+                let noise: Vec<f64> = (0..16).map(|_| sigma * normal()).collect();
+                let pose = solve_with(&|t| {
+                    let base = if t.id == 1 { 0 } else { 8 };
+                    std::array::from_fn(|c| {
+                        let [x, y] = t.pixels[c];
+                        [x + noise[base + 2 * c], y + noise[base + 2 * c + 1]]
+                    })
+                })
+                .pose;
+                Vector3::new(pose.translation.x, pose.translation.y, pose.rotation.euler_angles().2)
+            })
+            .collect();
+        let mean = samples.iter().sum::<Vector3<f64>>() / runs as f64;
+        let std =
+            (samples.iter().map(|s| (s - mean).component_mul(&(s - mean))).sum::<Vector3<f64>>()
+                / (runs - 1) as f64)
+                .map(f64::sqrt);
+        for i in 0..3 {
+            let ratio = std[i] / predicted[i];
+            assert!((0.85..1.15).contains(&ratio), "axis {i}: {std} vs {predicted}");
+        }
     }
 }
