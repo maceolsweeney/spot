@@ -13,17 +13,22 @@ import edu.wpi.first.math.geometry.Pose3d;
 import edu.wpi.first.math.geometry.Rotation3d;
 import edu.wpi.first.networktables.NetworkTableInstance;
 import edu.wpi.first.util.struct.Struct;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class SpotTest {
   private static final AprilTagFieldLayout EMPTY_FIELD = new AprilTagFieldLayout(List.of(), 16, 8);
+
+  // Closed together after all tests: NetworkTableInstance.close() leaves its listener thread
+  // running, and it can steal events from a new instance that reuses the closed one's handles.
+  private static final List<NetworkTableInstance> instances = new ArrayList<>();
 
   private NetworkTableInstance nt;
 
@@ -36,11 +41,12 @@ class SpotTest {
   @BeforeEach
   void setUp() {
     nt = NetworkTableInstance.create();
+    instances.add(nt);
   }
 
-  @AfterEach
-  void tearDown() {
-    nt.close();
+  @AfterAll
+  static void tearDown() {
+    instances.forEach(NetworkTableInstance::close);
   }
 
   @Test
