@@ -67,34 +67,35 @@ pub fn tag_corners(tag: &Isometry3<f64>, size: f64) -> [Point3<f64>; 4] {
 /// Undistorts a pixel to normalized pinhole coordinates (OpenCV's iterative method), or
 /// `None` where the distortion model can't be inverted.
 pub fn undistort(pixel: [f64; 2], k: &Calibration) -> Option<Vector2<f64>> {
-    let [k1, k2, p1, p2, k3] = k.distortion;
-    let x0 = (pixel[0] - k.cx) / k.fx;
-    let y0 = (pixel[1] - k.cy) / k.fy;
-    let (mut x, mut y) = (x0, y0);
+    let p0 = Vector2::new((pixel[0] - k.cx) / k.fx, (pixel[1] - k.cy) / k.fy);
+    let mut p = p0;
     for _ in 0..20 {
-        let r2 = x * x + y * y;
-        let radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3));
-        let dx = 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x);
-        let dy = p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y;
-        let (ex, ey) = (x * radial + dx - x0, y * radial + dy - y0);
-        if (ex * k.fx).hypot(ey * k.fy) < 1e-3 {
-            return Some(Vector2::new(x, y));
+        let (radial, tangential) = distortion(p, k);
+        let error = p * radial + tangential - p0;
+        if (error.x * k.fx).hypot(error.y * k.fy) < 1e-3 {
+            return Some(p);
         }
-        x = (x0 - dx) / radial;
-        y = (y0 - dy) / radial;
+        p = (p0 - tangential) / radial;
     }
     None
 }
 
-/// OpenCV's distortion of a normalized pinhole point.
-fn distort_normalized(p: Vector2<f64>, k: &Calibration) -> Vector2<f64> {
+/// OpenCV's radial factor and tangential shift at a normalized pinhole point.
+fn distortion(p: Vector2<f64>, k: &Calibration) -> (f64, Vector2<f64>) {
     let [k1, k2, p1, p2, k3] = k.distortion;
     let r2 = p.norm_squared();
     let radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3));
-    Vector2::new(
-        p.x * radial + 2.0 * p1 * p.x * p.y + p2 * (r2 + 2.0 * p.x * p.x),
-        p.y * radial + p1 * (r2 + 2.0 * p.y * p.y) + 2.0 * p2 * p.x * p.y,
-    )
+    let tangential = Vector2::new(
+        2.0 * p1 * p.x * p.y + p2 * (r2 + 2.0 * p.x * p.x),
+        p1 * (r2 + 2.0 * p.y * p.y) + 2.0 * p2 * p.x * p.y,
+    );
+    (radial, tangential)
+}
+
+/// OpenCV's distortion of a normalized pinhole point.
+fn distort_normalized(p: Vector2<f64>, k: &Calibration) -> Vector2<f64> {
+    let (radial, tangential) = distortion(p, k);
+    p * radial + tangential
 }
 
 /// Inverse Cholesky factor of a tag's residual covariance. Residuals are undistorted pixels

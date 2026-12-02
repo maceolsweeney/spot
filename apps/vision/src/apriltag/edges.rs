@@ -249,8 +249,9 @@ pub fn fit_quad(
         return None;
     }
     // Each measurement's variance is `c / w`. `c` comes from the median normalized residual,
-    // which ignores the trimmed outliers, scaled to a Gaussian's standard deviation and corrected
-    // for the eight fitted line parameters.
+    // scaled to a Gaussian's standard deviation and corrected for the eight fitted line
+    // parameters. Measurements trimmed after a side's first fit count as the largest residuals;
+    // those its seed line rejected don't count.
     let normalized = &mut scratch.normalized;
     let n = normalized.len();
     // The lower median: each side keeps at least half its measurements, so it is always finite.

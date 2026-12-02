@@ -149,8 +149,10 @@ fn estimate(
         return (Vec::new(), None);
     };
     let calibration = processing.calibration.clone().unwrap_or_else(|| Calibration::assumed(size));
-    // Lens model error moves whole edges, so the edges' scatter can't show it. The calibration's
-    // RMS is per corner over both axes; without one, assume the worst a calibration may have.
+    // Lens model error moves whole edges, so the edges' scatter can't show it. It's modelled as
+    // independent noise per corner, though the true error is shared across nearby corners. The
+    // calibration's RMS is per corner over both axes; without one, assume the worst a calibration
+    // may have.
     let model_variance = calibration.rms.unwrap_or(MAX_RMS).powi(2) / 2.0;
     let tags: Vec<TagObservation> = detections
         .iter()

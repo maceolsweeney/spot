@@ -21,9 +21,9 @@ mod tag36h11;
 
 use decode::{Codebook, DecodeParams};
 pub use edges::CornerCovariance;
+use edges::Search;
 #[cfg(test)]
 pub use edges::edge_bias;
-use edges::{Quad, Search};
 pub use geometry::Lens;
 use geometry::{Homography, Vec2};
 pub use image::ImageView;
@@ -265,29 +265,19 @@ fn examine(
             hamming: decoded.hamming,
             decision_margin: decoded.decision_margin,
             corners,
-            covariance: reordered_covariance(&refined.covariance()?, &refined, &corners),
+            covariance: reordered_covariance(&refined.covariance()?, decoded.rotation),
         },
         quad: refined.corners,
     })
 }
 
-/// The quad's corner covariance in the order of `corners`, the same points after the decoded
-/// rotation.
-fn reordered_covariance(
-    covariance: &CornerCovariance,
-    quad: &Quad,
-    corners: &[[f64; 2]; 4],
-) -> CornerCovariance {
-    let source = corners.map(|[x, y]| {
-        let p = Vec2::new(x as f32, y as f32);
-        (0..4)
-            .min_by(|&a, &b| {
-                (quad.corners[a] - p).length().total_cmp(&(quad.corners[b] - p).length())
-            })
-            .unwrap()
-    });
+/// The quad's corner covariance in the order of the tag's corners after the decoded rotation.
+fn reordered_covariance(covariance: &CornerCovariance, rotation: u8) -> CornerCovariance {
+    // The tag's corner `j` is the quad's corner `3 + rotation - j`, since each quarter turn
+    // advances the quad's corners by one.
+    let source = |j: usize| (3 + rotation as usize - j) % 4;
     CornerCovariance::from_fn(|r, c| {
-        covariance[(2 * source[r / 2] + r % 2, 2 * source[c / 2] + c % 2)]
+        covariance[(2 * source(r / 2) + r % 2, 2 * source(c / 2) + c % 2)]
     })
 }
 
