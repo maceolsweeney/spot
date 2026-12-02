@@ -593,7 +593,8 @@ mod tests {
         assert!(close(&estimate.primary) || estimate.alternate.as_ref().is_some_and(close));
     }
 
-    /// The reported standard deviations match the scatter of estimates from noisy corners.
+    /// The reported standard deviations match the scatter of estimates from noisy corners, with
+    /// independent noise and with noise correlated across each tag's corners.
     #[test]
     fn std_devs_match_estimates_from_noisy_corners() {
         let mount = crate::config::Mount { z: 0.5, pitch: -15.0, ..Default::default() }.isometry();
@@ -603,8 +604,6 @@ mod tests {
             observe(1, facing(0.0, 0.0, 0.8, 0.0), &camera),
             observe(2, facing(0.0, 1.2, 0.5, 0.0), &camera),
         ];
-        let sigma = 0.5;
-        let covariance = CornerCovariance::identity() * sigma * sigma;
         // Deterministic standard normal samples (xorshift and Box-Muller).
         let mut state = 0x2545_f491_4f6c_dd1du64;
         let mut uniform = move || {
@@ -615,37 +614,59 @@ mod tests {
         };
         let mut normal =
             move || (-2.0 * uniform().ln()).sqrt() * (std::f64::consts::TAU * uniform()).cos();
-        let solve_with = |pixels: &dyn Fn(&TagObservation) -> [[f64; 2]; 4]| {
-            let tags: Vec<TagObservation> = clean
-                .iter()
-                .map(|t| TagObservation { id: t.id, pixels: pixels(t), covariance, field: t.field })
-                .collect();
-            solve(&tags, &calibration(), &mount, (1280, 800)).unwrap().primary
-        };
-        let predicted = solve_with(&|t| t.pixels).std_devs;
-        let runs = 400;
-        let samples: Vec<Vector3<f64>> = (0..runs)
-            .map(|_| {
-                let noise: Vec<f64> = (0..16).map(|_| sigma * normal()).collect();
-                let pose = solve_with(&|t| {
-                    let base = if t.id == 1 { 0 } else { 8 };
-                    std::array::from_fn(|c| {
-                        let [x, y] = t.pixels[c];
-                        [x + noise[base + 2 * c], y + noise[base + 2 * c + 1]]
+        // A shift shared by all of a tag's corners doesn't average out over them, so treating
+        // the corners as independent would understate the scatter.
+        let x = SVector::<f64, 8>::from_fn(|r, _| if r % 2 == 0 { 1.0 } else { 0.0 });
+        let y = SVector::<f64, 8>::from_fn(|r, _| if r % 2 == 1 { 1.0 } else { 0.0 });
+        let shared =
+            CornerCovariance::identity() * 0.05 + (x * x.transpose() + y * y.transpose()) * 0.25;
+        let cases = [[CornerCovariance::identity() * 0.25; 2], [shared; 2]];
+        for (case, covariances) in cases.iter().enumerate() {
+            let solve_with = |pixels: &dyn Fn(usize) -> [[f64; 2]; 4]| {
+                let tags: Vec<TagObservation> = clean
+                    .iter()
+                    .zip(covariances)
+                    .enumerate()
+                    .map(|(i, (t, &covariance))| TagObservation {
+                        id: t.id,
+                        pixels: pixels(i),
+                        covariance,
+                        field: t.field,
                     })
+                    .collect();
+                solve(&tags, &calibration(), &mount, (1280, 800)).unwrap().primary
+            };
+            let predicted = solve_with(&|i| clean[i].pixels).std_devs;
+            let factors = covariances.map(|c| c.cholesky().expect("covariance is positive").l());
+            let runs = 400;
+            let samples: Vec<Vector3<f64>> = (0..runs)
+                .map(|_| {
+                    let noise = factors.map(|l| l * SVector::<f64, 8>::from_fn(|_, _| normal()));
+                    let pose = solve_with(&|i| {
+                        std::array::from_fn(|c| {
+                            let [x, y] = clean[i].pixels[c];
+                            [x + noise[i][2 * c], y + noise[i][2 * c + 1]]
+                        })
+                    })
+                    .pose;
+                    let yaw = pose.rotation.euler_angles().2;
+                    Vector3::new(pose.translation.x, pose.translation.y, yaw)
                 })
-                .pose;
-                Vector3::new(pose.translation.x, pose.translation.y, pose.rotation.euler_angles().2)
-            })
-            .collect();
-        let mean = samples.iter().sum::<Vector3<f64>>() / runs as f64;
-        let std =
-            (samples.iter().map(|s| (s - mean).component_mul(&(s - mean))).sum::<Vector3<f64>>()
+                .collect();
+            let mean = samples.iter().sum::<Vector3<f64>>() / runs as f64;
+            let std = (samples
+                .iter()
+                .map(|s| (s - mean).component_mul(&(s - mean)))
+                .sum::<Vector3<f64>>()
                 / (runs - 1) as f64)
                 .map(f64::sqrt);
-        for i in 0..3 {
-            let ratio = std[i] / predicted[i];
-            assert!((0.85..1.15).contains(&ratio), "axis {i}: {std} vs {predicted}");
+            for i in 0..3 {
+                let ratio = std[i] / predicted[i];
+                assert!(
+                    (0.85..1.15).contains(&ratio),
+                    "case {case}, axis {i}: {std} vs {predicted}"
+                );
+            }
         }
     }
 }
