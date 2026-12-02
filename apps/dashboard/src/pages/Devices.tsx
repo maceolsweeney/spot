@@ -85,10 +85,12 @@ function Assign({
 							data-1p-ignore
 							data-bwignore="true"
 							data-lpignore="true"
-							list="camera-names"
 							value={field.state.value}
 							onBlur={field.handleBlur}
 							onChange={field.handleChange}
+							// TextInput forwards native input attributes but doesn't type `list`, which links the camera-name suggestions.
+							// oxlint-disable-next-line react/jsx-props-no-spreading -- See above
+							{...{ list: 'camera-names' }}
 						/>
 					)}
 				</form.Field>
@@ -167,7 +169,9 @@ function SetSerial({ device: d }: { device: DeviceStatus }) {
 									data-1p-ignore
 									data-bwignore="true"
 									data-lpignore="true"
-									maxLength={48}
+									// TextInput forwards native input attributes but doesn't type `maxLength`.
+									// oxlint-disable-next-line react/jsx-props-no-spreading -- See above
+									{...{ maxLength: 48 }}
 									value={field.state.value}
 									onBlur={field.handleBlur}
 									onChange={field.handleChange}

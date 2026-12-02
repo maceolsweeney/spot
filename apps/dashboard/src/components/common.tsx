@@ -13,6 +13,7 @@ import { Section } from '@astryxdesign/core/Section';
 import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
 import { VStack } from '@astryxdesign/core/VStack';
+import * as stylex from '@stylexjs/stylex';
 import type { StyleXStyles } from '@stylexjs/stylex';
 import { FileCog, TriangleAlert } from 'lucide-react';
 import type { CameraState } from '../api';
@@ -85,10 +86,12 @@ export function Page({
 			}
 		>
 			<LayoutContent ref={body} tabIndex={-1} padding={4} xstyle={common.pageScroll}>
-				<VStack gap={5} xstyle={common.pageBody}>
-					<StatusBanners />
-					{children}
-				</VStack>
+				<div {...stylex.props(common.pageBody)}>
+					<VStack gap={5}>
+						<StatusBanners />
+						{children}
+					</VStack>
+				</div>
 			</LayoutContent>
 		</Layout>
 	);

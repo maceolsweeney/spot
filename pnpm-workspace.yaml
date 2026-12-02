@@ -12,6 +12,12 @@ allowBuilds:
   # Buf's platform binary works without its postinstall validation.
   '@bufbuild/buf': false
 
+# Astryx's types import from `react`, which only resolves to types when @types/react is linked beside it.
+packageExtensions:
+  '@astryxdesign/core':
+    peerDependencies:
+      '@types/react': '*'
+
 # Vite+ aliases Vite to its versioned core package.
 peerDependencyRules:
   allowedVersions:

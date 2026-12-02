@@ -1,4 +1,5 @@
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
+import * as stylex from '@stylexjs/stylex';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { HStack } from '@astryxdesign/core/HStack';
@@ -74,7 +75,7 @@ function Merged({ toml }: { toml: string }) {
 					e.target.select();
 				}}
 				rows={16}
-				controlXstyle={styles.toml}
+				controlClassName={stylex.props(styles.toml).className}
 			/>
 		</Panel>
 	);
@@ -139,7 +140,7 @@ function Paste({ robot, edit }: { robot: Json | undefined; edit: ReturnType<type
 				rows={8}
 				status={parseError ? { type: 'error', message: parseError } : undefined}
 				statusVariant="detached"
-				controlXstyle={styles.toml}
+				controlClassName={stylex.props(styles.toml).className}
 			/>
 			<ErrorText error={error} />
 		</Panel>
