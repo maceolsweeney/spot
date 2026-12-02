@@ -105,7 +105,7 @@ The dashboard SHALL embed the Astro docs site.
 
 ### Requirement: Overrides warning
 
-The dashboard SHALL warn while any overrides are active.
+The dashboard SHALL warn on every dashboard page while any overrides are active. The embedded docs pane shows only the docs.
 
 #### Scenario: Unsaved tuning
 

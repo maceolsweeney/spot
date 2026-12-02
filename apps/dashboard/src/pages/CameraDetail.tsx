@@ -1,19 +1,32 @@
 import { useId, useState } from 'react';
-import { Link, useParams } from '@tanstack/react-router';
+import { Button } from '@astryxdesign/core/Button';
+import { FieldLabel } from '@astryxdesign/core/Field';
+import { FieldStatus } from '@astryxdesign/core/FieldStatus';
+import { Grid } from '@astryxdesign/core/Grid';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Icon } from '@astryxdesign/core/Icon';
+import { Link } from '@astryxdesign/core/Link';
+import { Selector } from '@astryxdesign/core/Selector';
+import { Slider } from '@astryxdesign/core/Slider';
+import { Table, pixel, proportional } from '@astryxdesign/core/Table';
+import type { TableColumn } from '@astryxdesign/core/Table';
+import { Text } from '@astryxdesign/core/Text';
+import { VStack } from '@astryxdesign/core/VStack';
+import * as stylex from '@stylexjs/stylex';
+import { useParams } from '@tanstack/react-router';
+import { TriangleAlert } from 'lucide-react';
 import type { ControlRange } from '../api';
 import type { Json } from '../overrides';
 import { useConfig, useDevices, useEditOverrides, useStatus } from '../queries';
 import { useDetections } from '../live';
-import type { Candidate } from '../detections';
-import { DataList, ErrorText, PageTitle, Panel, StateBadge } from '../components/common';
+import type { Candidate, Detections as DetectionData } from '../detections';
+import { DataList, ErrorText, Page, Panel, StateBadge } from '../components/common';
 import { fmt } from '../format';
 import { LiveView } from '../components/LiveView';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
-import { Slider } from '@/components/ui/slider';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { styles } from './CameraDetail.stylex';
+
+type Tag = DetectionData['tags'][number];
+type DetectionRow = Pick<Tag, keyof Tag>;
 
 /** A numeric device control; unset means the camera's default. */
 function NumericControl({
@@ -32,10 +45,10 @@ function NumericControl({
 	const [entry, setEntry] = useState<{ text: string; error?: string }>();
 	if (!range) {
 		return (
-			<div className="flex flex-col gap-2">
-				<Label>{label}</Label>
-				<span className="text-sm text-muted-foreground">Not supported by this camera</span>
-			</div>
+			<VStack gap={2}>
+				<Text type="label">{label}</Text>
+				<Text color="secondary">Not supported by this camera</Text>
+			</VStack>
 		);
 	}
 	const current = draft ? draft.value : value;
@@ -63,41 +76,34 @@ function NumericControl({
 			commit(input.valueAsNumber);
 		}
 	};
-	const labelId = `${id}-label`;
 	const errorId = `${id}-error`;
 	return (
-		<div className="flex flex-col gap-2">
-			<div className="flex items-center justify-between gap-2">
-				<Label id={labelId} htmlFor={id}>
-					{label}
-				</Label>
-				{current == null && !entry ? <span className="text-sm text-muted-foreground">Default</span> : null}
-			</div>
-			<div className="flex items-center gap-3">
+		<VStack gap={2}>
+			<HStack hAlign="between" vAlign="center" gap={2}>
+				<FieldLabel label={label} inputID={id} />
+				{current == null && !entry ? <Text color="secondary">Default</Text> : null}
+			</HStack>
+			<HStack vAlign="center" gap={3}>
 				<Slider
-					aria-labelledby={labelId}
+					label={label}
+					isLabelHidden
+					valueDisplay="none"
+					containerXstyle={styles.slider}
 					min={range.min}
 					max={range.max}
 					step={step}
-					value={[shown]}
-					onValueChange={(v) => {
-						const next = Array.isArray(v) ? v[0] : v;
-						if (typeof next === 'number') {
-							setEntry(undefined);
-							setDraft({ value: next });
-						}
+					value={shown}
+					onChange={(next: number) => {
+						setEntry(undefined);
+						setDraft({ value: next });
 					}}
-					onValueCommitted={(v) => {
-						const next = Array.isArray(v) ? v[0] : v;
-						if (typeof next === 'number') {
-							commit(next);
-						}
-					}}
+					onChangeEnd={commit}
 				/>
-				<Input
+				{/* Keep native validity: NumberInput doesn't reject off-step text entries. */}
+				<input
 					id={id}
 					type="number"
-					className="w-24 shrink-0 tabular-nums"
+					{...stylex.props(styles.number, entry?.error ? styles.invalid : undefined)}
 					min={range.min}
 					max={range.max}
 					step={step}
@@ -124,22 +130,20 @@ function NumericControl({
 					}}
 				/>
 				<Button
-					variant="outline"
+					label="Reset"
 					size="sm"
-					disabled={current == null}
+					isDisabled={current == null}
+					tooltip={current == null ? "Already using the camera's default." : undefined}
 					onClick={() => {
 						commit(null);
 					}}
-				>
-					Reset
-				</Button>
-			</div>
+				/>
+			</HStack>
 			{entry?.error ? (
-				<p id={errorId} role="alert" className="text-sm text-destructive">
-					{entry.error}
-				</p>
+				// oxlint-disable-next-line typescript/no-deprecated -- Only the tooltip overload is deprecated, not detached.
+				<FieldStatus type="error" variant="detached" id={errorId} message={entry.error} />
 			) : null}
-		</div>
+		</VStack>
 	);
 }
 
@@ -158,39 +162,33 @@ function Settings({ name }: { name: string }) {
 	};
 	return (
 		<Panel title="Settings">
-			<div className="flex flex-col gap-2">
-				<Label htmlFor="mode">Mode</Label>
-				<NativeSelect
-					id="mode"
-					className="w-full"
-					value={mode}
-					onChange={(e) => {
-						set(['mode'], e.target.value);
-					}}
-				>
-					{modes.map((m) => (
-						<NativeSelectOption key={m} value={m}>
-							{m}
-						</NativeSelectOption>
-					))}
-				</NativeSelect>
-			</div>
-			<div className="flex flex-col gap-2">
-				<Label htmlFor="auto-exposure">Auto exposure</Label>
-				<NativeSelect
-					id="auto-exposure"
-					className="w-full"
-					value={controls.auto_exposure ?? ''}
-					disabled={!range('auto_exposure')}
-					onChange={(e) => {
-						set(['controls', 'auto_exposure'], e.target.value || null);
-					}}
-				>
-					<NativeSelectOption value="">Camera default</NativeSelectOption>
-					<NativeSelectOption value="manual">Manual</NativeSelectOption>
-					<NativeSelectOption value="aperture_priority">Aperture priority</NativeSelectOption>
-				</NativeSelect>
-			</div>
+			<Selector
+				label="Mode"
+				width="100%"
+				value={mode || modes[0]}
+				placeholder=""
+				options={modes}
+				onChange={(value) => {
+					if (value !== null) {
+						set(['mode'], value);
+					}
+				}}
+			/>
+			<Selector
+				label="Auto exposure"
+				width="100%"
+				value={controls.auto_exposure ?? 'default'}
+				options={[
+					{ value: 'default', label: 'Camera default' },
+					{ value: 'manual', label: 'Manual' },
+					{ value: 'aperture_priority', label: 'Aperture priority' },
+				]}
+				isDisabled={!range('auto_exposure')}
+				disabledMessage="Not supported by this camera"
+				onChange={(value) => {
+					set(['controls', 'auto_exposure'], value === 'default' ? null : value);
+				}}
+			/>
 			<NumericControl
 				label="Exposure"
 				range={range('exposure_time_absolute')}
@@ -232,34 +230,41 @@ function Detections({ name }: { name: string }) {
 					}}
 				/>
 			</Panel>
-			<Panel title="Detections">
+			<Panel title="Detections" padding={0}>
 				{detections?.tags.length ? (
-					<Table>
-						<TableHeader>
-							<TableRow>
-								<TableHead>ID</TableHead>
-								<TableHead>Used</TableHead>
-								<TableHead>Hamming</TableHead>
-								<TableHead>Margin</TableHead>
-								<TableHead>Corners (px)</TableHead>
-							</TableRow>
-						</TableHeader>
-						<TableBody>
-							{detections.tags.map((t) => (
-								<TableRow key={`${t.id}:${t.corners.join(',')}`}>
-									<TableCell>{t.id}</TableCell>
-									<TableCell>{t.used ? 'Yes' : 'No'}</TableCell>
-									<TableCell>{t.hamming}</TableCell>
-									<TableCell>{fmt(t.decision_margin)}</TableCell>
-									<TableCell className="font-mono text-xs">
-										{t.corners.map(([x, y]) => `(${x.toFixed(0)}, ${y.toFixed(0)})`).join(' ')}
-									</TableCell>
-								</TableRow>
-							))}
-						</TableBody>
-					</Table>
+					<Table<DetectionRow>
+						aria-label="Detections"
+						density="compact"
+						data={detections.tags}
+						idKey={(t: Tag) => `${t.id}:${t.corners.join(',')}`}
+						columns={
+							[
+								{ key: 'id', header: 'ID', width: pixel(52) },
+								{ key: 'used', header: 'Used', width: pixel(64), renderCell: (t) => (t.used ? 'Yes' : 'No') },
+								{ key: 'hamming', header: 'Hamming', width: pixel(90) },
+								{
+									key: 'decision_margin',
+									header: 'Margin',
+									width: pixel(80),
+									renderCell: (t) => fmt(t.decision_margin),
+								},
+								{
+									key: 'corners',
+									header: 'Corners (px)',
+									width: proportional(1, { minWidth: 350 }),
+									renderCell: (t) => (
+										<Text type="code" size="sm" textWrap="nowrap">
+											{t.corners.map(([x, y]) => `(${x.toFixed(0)}, ${y.toFixed(0)})`).join(' ')}
+										</Text>
+									),
+								},
+							] satisfies TableColumn<DetectionRow>[]
+						}
+					/>
 				) : (
-					<p className="text-sm text-muted-foreground">{detections ? 'No tags in view' : 'Waiting for detections'}</p>
+					<Text as="p" color="secondary">
+						{detections ? 'No tags in view' : 'Waiting for detections'}
+					</Text>
 				)}
 			</Panel>
 		</>
@@ -272,28 +277,37 @@ export default function CameraDetail() {
 	const camera = status.data?.cameras.find((c) => c.name === name);
 	if (!camera) {
 		return (
-			<>
-				<PageTitle>{name}</PageTitle>
-				<p className="text-sm">
-					{status.data ? 'This camera is not configured.' : 'Loading…'} <Link to="/">All cameras</Link>
-				</p>
-			</>
+			<Page title={name} contentWidth={960}>
+				<Text as="p">
+					{status.data ? 'This camera is not configured.' : 'Loading…'} <Link href="/">All cameras</Link>
+				</Text>
+			</Page>
 		);
 	}
 	return (
-		<>
-			<PageTitle>{name}</PageTitle>
-			<div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
-				<div className="flex min-w-0 flex-col gap-6">
-					<LiveView key={name} camera={name} />
+		<Page title={name} contentWidth={960}>
+			<Grid columns={{ minWidth: 360, max: 2 }} gap={6} align="start">
+				<VStack gap={6}>
+					<Panel variant="card" padding={0}>
+						<LiveView key={name} camera={name} rounded={false} />
+					</Panel>
 					<Detections key={name} name={name} />
-				</div>
-				<div className="flex flex-col gap-6">
+				</VStack>
+				<VStack gap={6}>
 					<Panel title="Status">
 						<DataList
 							values={{
 								State: <StateBadge state={camera.state} />,
-								...(camera.error ? { Error: <span className="text-warning">{camera.error}</span> } : {}),
+								...(camera.error
+									? {
+											Error: (
+												<HStack as="span" vAlign="start" gap={2}>
+													<Icon icon={TriangleAlert} color="warning" size="sm" />
+													<Text>{camera.error}</Text>
+												</HStack>
+											),
+										}
+									: {}),
 								Mode: camera.mode,
 								FPS: fmt(camera.fps),
 								'Capture FPS': fmt(camera.capture_fps),
@@ -305,8 +319,8 @@ export default function CameraDetail() {
 						/>
 					</Panel>
 					<Settings key={name} name={name} />
-				</div>
-			</div>
-		</>
+				</VStack>
+			</Grid>
+		</Page>
 	);
 }

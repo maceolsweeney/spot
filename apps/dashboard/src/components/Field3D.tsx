@@ -1,13 +1,18 @@
 import { useEffect, useRef } from 'react';
-import { cn } from 'cn';
+import { Button } from '@astryxdesign/core/Button';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Text } from '@astryxdesign/core/Text';
+import { VStack } from '@astryxdesign/core/VStack';
 import { SpotViewer } from '@spot/camera-viewer';
 import type { CameraImage, FieldCamera as ViewerCamera, ViewerState } from '@spot/camera-viewer';
+import * as stylex from '@stylexjs/stylex';
+import type { StyleXStyles } from '@stylexjs/stylex';
 import type { CameraConfig, FieldView } from '../api';
 import type { Candidate, Detections } from '../detections';
 import { fmt } from '../format';
-import { Button } from '@/components/ui/button';
+import { cameraColors, fieldView } from './Field3D.stylex';
 
-const PALETTE = ['#2f7fc1', '#d9822b', '#2e9d5b', '#c8467a', '#8a5cc7', '#1f9a96', '#b59a12', '#d4553a'];
+const PALETTE = ['blue', 'orange', 'green', 'pink', 'purple', 'teal', 'brown', 'red'] as const;
 /** A stable color per camera, from its position among the sorted camera names. */
 const cameraColor = (names: string[], name: string) =>
 	PALETTE[Math.max(0, names.toSorted().indexOf(name)) % PALETTE.length];
@@ -49,7 +54,7 @@ function viewerState(field: FieldView | null | undefined, cameras: FieldCamera[]
 	const viewerCameras = cameras.map((c): ViewerCamera => ({
 		name: c.name,
 		pose: c.config.mount ?? {},
-		color: cameraColor(names, c.name),
+		color: `color-data-categorical-${cameraColor(names, c.name)}`,
 		image: cameraImage(c),
 		robot: c.detections?.estimate?.primary ?? null,
 		tags: c.detections?.tags.filter((t) => t.used).map((t) => t.id) ?? [],
@@ -90,11 +95,11 @@ function agreement(cameras: FieldCamera[]) {
 export function Field3D({
 	field,
 	cameras,
-	className,
+	xstyle,
 }: {
 	field: FieldView | null | undefined;
 	cameras: FieldCamera[];
-	className?: string;
+	xstyle?: StyleXStyles;
 }) {
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const viewer = useRef<SpotViewer>(null);
@@ -105,7 +110,13 @@ export function Field3D({
 	useEffect(() => {
 		const v = new SpotViewer(canvas.current!, () => state.current);
 		viewer.current = v;
+		const scheme = matchMedia('(prefers-color-scheme: dark)');
+		const redraw = () => {
+			v.draw();
+		};
+		scheme.addEventListener('change', redraw);
 		return () => {
+			scheme.removeEventListener('change', redraw);
 			v.destroy();
 			viewer.current = null;
 		};
@@ -116,33 +127,28 @@ export function Field3D({
 	});
 
 	return (
-		<div className={cn('flex flex-col gap-3', className)}>
-			<div className="relative overflow-hidden rounded-md border">
+		<VStack gap={3} xstyle={xstyle}>
+			<HStack hAlign="end">
+				<Button size="sm" variant="secondary" onClick={() => viewer.current?.reset()} label="Reset view" />
+			</HStack>
+			<div {...stylex.props(fieldView.frame)}>
 				<canvas
 					ref={canvas}
 					tabIndex={0}
 					aria-label="3D field view. Drag to orbit, scroll or W/S to zoom, A/D/Q/E to pan."
-					className="block aspect-video max-h-[70vh] min-h-72 w-full touch-none outline-none"
+					{...stylex.props(fieldView.canvas)}
 				/>
-				<Button
-					size="sm"
-					variant="secondary"
-					className="absolute top-2 right-2"
-					onClick={() => viewer.current?.reset()}
-				>
-					Reset view
-				</Button>
 			</div>
-			<ul className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+			<HStack as="ul" wrap="wrap" gap={2}>
 				{cameras.map((c) => {
 					const estimate = c.detections?.estimate;
 					const used = c.detections?.tags.filter((t) => t.used).length ?? 0;
 					const offset = offsets.get(c.name);
 					return (
-						<li key={c.name} className="flex items-center gap-2">
-							<span className="size-2.5 rounded-full" style={{ background: cameraColor(names, c.name) }} />
-							<strong className="font-medium">{c.name}</strong>
-							<span className="text-muted-foreground">
+						<HStack as="li" key={c.name} vAlign="center" gap={2}>
+							<span aria-hidden="true" {...stylex.props(fieldView.swatch, cameraColors[cameraColor(names, c.name)])} />
+							<Text weight="semibold">{c.name}</Text>
+							<Text color="secondary">
 								{estimate
 									? [
 											`${used} ${used === 1 ? 'tag' : 'tags'}`,
@@ -154,16 +160,16 @@ export function Field3D({
 									: c.detections
 										? 'No estimate'
 										: 'No data'}
-							</span>
-						</li>
+							</Text>
+						</HStack>
 					);
 				})}
-			</ul>
+			</HStack>
 			{field ? null : (
-				<p className="text-sm text-muted-foreground">
+				<Text as="p" color="secondary">
 					No field layout from robot code, so mounts are shown on the robot without estimates.
-				</p>
+				</Text>
 			)}
-		</div>
+		</VStack>
 	);
 }

@@ -1,9 +1,26 @@
+import { Grid, GridSpan } from '@astryxdesign/core/Grid';
+import { Table, pixel, proportional } from '@astryxdesign/core/Table';
+import type { TableColumn } from '@astryxdesign/core/Table';
+import { Text } from '@astryxdesign/core/Text';
+import type { components } from '../api.gen';
 import { useStatus, useSystem } from '../queries';
-import { BuildVersion, DataList, ErrorText, PageTitle, Panel, StateBadge } from '../components/common';
+import { BuildVersion, DataList, ErrorText, Page, Panel, StateBadge } from '../components/common';
 import { commitDate, fmt } from '../format';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
 const percent = (value: number | null | undefined) => (value == null ? '—' : `${fmt(value, 0)}%`);
+
+const CAMERA_COLUMNS: TableColumn<components['schemas']['CameraStatus']>[] = [
+	{ key: 'name', header: 'Camera', width: proportional(1, { minWidth: 80 }) },
+	{
+		key: 'state',
+		header: 'State',
+		width: proportional(1.5, { minWidth: 120 }),
+		renderCell: (c) => <StateBadge state={c.state} />,
+	},
+	{ key: 'fps', header: 'FPS', width: pixel(60), align: 'end', renderCell: (c) => fmt(c.fps) },
+	{ key: 'capture_fps', header: 'Capture FPS', width: pixel(100), align: 'end', renderCell: (c) => fmt(c.capture_fps) },
+	{ key: 'dropped_frames', header: 'Dropped frames', width: pixel(136), align: 'end' },
+];
 
 function uptime(seconds: number | null | undefined) {
 	if (seconds == null) {
@@ -19,10 +36,9 @@ export default function System() {
 	const status = useStatus().data;
 	const cameras = status?.cameras ?? [];
 	return (
-		<>
-			<PageTitle>System</PageTitle>
+		<Page title="System" contentWidth={960}>
 			<ErrorText error={error} />
-			<div className="grid max-w-5xl gap-6 lg:grid-cols-2">
+			<Grid gap={6} columns={{ minWidth: 320, max: 2 }}>
 				<Panel title="Jetson">
 					<DataList
 						values={{
@@ -46,7 +62,9 @@ export default function System() {
 					{system?.temperatures.length ? (
 						<DataList values={Object.fromEntries(system.temperatures.map((t) => [t.name, `${fmt(t.celsius)} °C`]))} />
 					) : (
-						<p className="text-sm text-muted-foreground">No temperature sensors</p>
+						<Text as="p" color="secondary">
+							No temperature sensors
+						</Text>
 					)}
 				</Panel>
 				{system?.power.length ? (
@@ -56,33 +74,20 @@ export default function System() {
 						/>
 					</Panel>
 				) : null}
-				<Panel title="Cameras" className="lg:col-span-2">
-					<Table>
-						<TableHeader>
-							<TableRow>
-								<TableHead>Camera</TableHead>
-								<TableHead>State</TableHead>
-								<TableHead className="text-right">FPS</TableHead>
-								<TableHead className="text-right">Capture FPS</TableHead>
-								<TableHead className="text-right">Dropped frames</TableHead>
-							</TableRow>
-						</TableHeader>
-						<TableBody>
-							{cameras.map((c) => (
-								<TableRow key={c.name}>
-									<TableCell>{c.name}</TableCell>
-									<TableCell>
-										<StateBadge state={c.state} />
-									</TableCell>
-									<TableCell className="text-right">{fmt(c.fps)}</TableCell>
-									<TableCell className="text-right">{fmt(c.capture_fps)}</TableCell>
-									<TableCell className="text-right">{c.dropped_frames}</TableCell>
-								</TableRow>
-							))}
-						</TableBody>
-					</Table>
-				</Panel>
-			</div>
-		</>
+				<GridSpan columns="full">
+					<Panel title="Cameras" padding={0}>
+						<Table
+							aria-label="Cameras"
+							data={cameras}
+							idKey="name"
+							density="compact"
+							hasHover
+							emptyState={false}
+							columns={CAMERA_COLUMNS}
+						/>
+					</Panel>
+				</GridSpan>
+			</Grid>
+		</Page>
 	);
 }
