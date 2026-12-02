@@ -103,11 +103,12 @@ fn distort_normalized(p: Vector2<f64>, k: &Calibration) -> Vector2<f64> {
 /// through the inverse of the distortion's Jacobian at its undistorted point.
 fn whitening(
     covariance: &CornerCovariance,
-    undistorted: &[Vector2<f64>],
+    undistorted: &[Vector2<f64>; 4],
     k: &Calibration,
 ) -> Option<CornerCovariance> {
     const H: f64 = 1e-6;
     let focal = Matrix2::new(k.fx, 0.0, 0.0, k.fy);
+    let focal_inverse = focal.try_inverse()?;
     let mut jacobian = CornerCovariance::zeros();
     for (i, &p) in undistorted.iter().enumerate() {
         let dx = distort_normalized(p + Vector2::new(H, 0.0), k)
@@ -115,9 +116,8 @@ fn whitening(
         let dy = distort_normalized(p + Vector2::new(0.0, H), k)
             - distort_normalized(p - Vector2::new(0.0, H), k);
         // Observed pixels per undistorted residual pixel.
-        let distortion =
-            focal * Matrix2::from_columns(&[dx, dy]) / (2.0 * H) * focal.try_inverse()?;
-        jacobian.fixed_view_mut::<2, 2>(2 * i, 2 * i).copy_from(&distortion.try_inverse()?);
+        let observed = focal * Matrix2::from_columns(&[dx, dy]) / (2.0 * H) * focal_inverse;
+        jacobian.fixed_view_mut::<2, 2>(2 * i, 2 * i).copy_from(&observed.try_inverse()?);
     }
     (jacobian * covariance * jacobian.transpose()).cholesky()?.l().try_inverse()
 }
@@ -145,6 +145,11 @@ const FLOOR_TILT_SIGMA: f64 = 5.0 * PI / 180.0;
 
 /// Robot pose parameters: x, y, z in meters, then roll, pitch, yaw in radians.
 type Params = [f64; 6];
+
+/// Central-difference steps for the Jacobian: meters for x, y, and z, radians for roll, pitch, and
+/// yaw. Small enough that the residuals are linear over them, large enough to stay clear of
+/// rounding error.
+const JACOBIAN_STEPS: Params = [1e-6, 1e-6, 1e-6, 1e-7, 1e-7, 1e-7];
 
 fn rotation(params: &Params) -> UnitQuaternion<f64> {
     UnitQuaternion::from_euler_angles(params[3], params[4], params[5])
@@ -206,7 +211,9 @@ impl Problem {
                 pixels[2 * i] = (o.x / o.z - uv.x) * self.focal.x;
                 pixels[2 * i + 1] = (o.y / o.z - uv.y) * self.focal.y;
             }
-            (whiten * pixels).iter().for_each(|&r| f(r));
+            for &r in (whiten * pixels).iter() {
+                f(r);
+            }
         }
         f(params[2] / FLOOR_HEIGHT_SIGMA);
         f(params[3] / FLOOR_TILT_SIGMA);
@@ -243,18 +250,17 @@ impl Problem {
         if !self.residuals(params, r) {
             return None;
         }
-        let steps = [1e-6, 1e-6, 1e-6, 1e-7, 1e-7, 1e-7];
         jacobian.clear();
         jacobian.resize(r.len(), [0.0; 6]);
         for k in 0..6 {
             let (mut plus, mut minus) = (*params, *params);
-            plus[k] += steps[k];
-            minus[k] -= steps[k];
+            plus[k] += JACOBIAN_STEPS[k];
+            minus[k] -= JACOBIAN_STEPS[k];
             if !self.residuals(&plus, rp) || !self.residuals(&minus, rm) {
                 return None;
             }
             for i in 0..r.len() {
-                jacobian[i][k] = (rp[i] - rm[i]) / (2.0 * steps[k]);
+                jacobian[i][k] = (rp[i] - rm[i]) / (2.0 * JACOBIAN_STEPS[k]);
             }
         }
         let mut jtj = Matrix6::zeros();
@@ -542,7 +548,8 @@ mod tests {
             // One pixel of independent corner noise, which the floor prior's weight was chosen
             // against, or tight noise from sharp edges plus the shared edge bias.
             covariance: if sharp {
-                CornerCovariance::identity() * 0.0125 + crate::apriltag::edge_bias(&pixels).unwrap()
+                CornerCovariance::identity() * 0.0125
+                    + crate::apriltag::edge_bias(&pixels).expect("recorded tag is convex")
             } else {
                 CornerCovariance::identity()
             },
@@ -575,7 +582,9 @@ mod tests {
             ]
         };
         for sharp in [false, true] {
-            let primary = solve(&tags(sharp), &calibration, &mount, (640, 480)).unwrap().primary;
+            let primary = solve(&tags(sharp), &calibration, &mount, (640, 480))
+                .expect("tags give an estimate")
+                .primary;
             let (roll, pitch, _) = primary.pose.rotation.euler_angles();
             assert!(primary.pose.translation.z.abs() < 0.1, "{primary:?}");
             assert!(roll.abs().max(pitch.abs()) < 2f64.to_radians(), "{primary:?}");
@@ -634,7 +643,9 @@ mod tests {
                         field: t.field,
                     })
                     .collect();
-                solve(&tags, &calibration(), &mount, (1280, 800)).unwrap().primary
+                solve(&tags, &calibration(), &mount, (1280, 800))
+                    .expect("tags give an estimate")
+                    .primary
             };
             let predicted = solve_with(&|i| clean[i].pixels).std_devs;
             let factors = covariances.map(|c| c.cholesky().expect("covariance is positive").l());
@@ -653,13 +664,13 @@ mod tests {
                     Vector3::new(pose.translation.x, pose.translation.y, yaw)
                 })
                 .collect();
-            let mean = samples.iter().sum::<Vector3<f64>>() / runs as f64;
+            let mean = samples.iter().sum::<Vector3<f64>>() / f64::from(runs);
             let std = (samples
                 .iter()
                 .map(|s| (s - mean).component_mul(&(s - mean)))
                 .sum::<Vector3<f64>>()
-                / (runs - 1) as f64)
-                .map(f64::sqrt);
+                / f64::from(runs - 1))
+            .map(f64::sqrt);
             for i in 0..3 {
                 let ratio = std[i] / predicted[i];
                 assert!(

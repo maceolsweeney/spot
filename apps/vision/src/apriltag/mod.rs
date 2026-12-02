@@ -275,7 +275,7 @@ fn examine(
 fn reordered_covariance(covariance: &CornerCovariance, rotation: u8) -> CornerCovariance {
     // The tag's corner `j` is the quad's corner `3 + rotation - j`, since each quarter turn
     // advances the quad's corners by one.
-    let source = |j: usize| (3 + rotation as usize - j) % 4;
+    let source = |j: usize| (3 + usize::from(rotation) - j) % 4;
     CornerCovariance::from_fn(|r, c| {
         covariance[(2 * source(r / 2) + r % 2, 2 * source(c / 2) + c % 2)]
     })

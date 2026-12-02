@@ -170,7 +170,7 @@ mod tests {
                     offset += size;
                     fields.insert(
                         format!("{path}[{i}]"),
-                        json!(f64::from_le_bytes(raw.try_into().unwrap())),
+                        json!(f64::from_le_bytes(raw.try_into().expect("double field is 8 bytes"))),
                     );
                 }
                 continue;

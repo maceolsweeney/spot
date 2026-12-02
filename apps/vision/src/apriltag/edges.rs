@@ -32,7 +32,7 @@ impl Quad {
     /// since most quads are refit or rejected before anyone needs it.
     pub fn covariance(&self) -> Option<CornerCovariance> {
         let mut covariance = corner_covariance(&self.sides, &self.straight, self.unit_variance)?
-            + edge_bias(&self.straight.map(|p| [p.x as f64, p.y as f64]))?;
+            + edge_bias(&self.straight.map(|p| [f64::from(p.x), f64::from(p.y)]))?;
         if let Some(lens) = &self.lens {
             let mut jacobian = CornerCovariance::zeros();
             for (i, &p) in self.straight.iter().enumerate() {
@@ -89,9 +89,9 @@ fn fit_side(
     b: Vec2,
     search: &Search,
     lens: Option<&Lens>,
-    points: &mut Vec<(Vec2, f32)>,
-    normalized: &mut Vec<f32>,
+    scratch: &mut Scratch,
 ) -> Option<Side> {
+    let Scratch { points, normalized } = scratch;
     let side = b - a;
     let length = side.length();
     if length < 4.0 {
@@ -204,10 +204,10 @@ fn fit_side(
     let line = if points.len() == before { line } else { Line::fit(points)? };
     let (mut sum_w, mut sum_ws2) = (0.0, 0.0);
     for &(p, w) in points.iter() {
-        let s = line.direction.dot(p - line.point) as f64;
-        sum_w += w as f64;
-        sum_ws2 += w as f64 * s * s;
         normalized.push(line.distance(p).abs() * w.sqrt());
+        let (s, w) = (f64::from(line.direction.dot(p - line.point)), f64::from(w));
+        sum_w += w;
+        sum_ws2 += w * s * s;
     }
     // Trimmed measurements still count toward the noise estimate, as the largest residuals.
     normalized.extend(std::iter::repeat_n(f32::INFINITY, before - points.len()));
@@ -224,10 +224,7 @@ pub fn fit_quad(
     scratch: &mut Scratch,
 ) -> Option<Quad> {
     scratch.normalized.clear();
-    let mut side = |i: usize| {
-        let (a, b) = (quad[i], quad[(i + 1) % 4]);
-        fit_side(image, a, b, search, lens, &mut scratch.points, &mut scratch.normalized)
-    };
+    let mut side = |i: usize| fit_side(image, quad[i], quad[(i + 1) % 4], search, lens, scratch);
     let sides = [side(0)?, side(1)?, side(2)?, side(3)?];
     let mut straight = [Vec2::default(); 4];
     let mut corners = [Vec2::default(); 4];
@@ -255,23 +252,28 @@ pub fn fit_quad(
     let normalized = &mut scratch.normalized;
     let n = normalized.len();
     // The lower median: each side keeps at least half its measurements, so it is always finite.
-    let median = *normalized.select_nth_unstable_by((n - 1) / 2, f32::total_cmp).1 as f64;
+    let median = f64::from(*normalized.select_nth_unstable_by((n - 1) / 2, f32::total_cmp).1);
     let unit_variance = (1.4826 * median).powi(2) * n as f64 / (n as f64 - 8.0);
     Some(Quad { corners, straight, sides, unit_variance, lens: lens.copied() })
 }
 
 /// Covariance of the sides' intersections, in the space the sides were fit in. Each side's
 /// offset and angle about its weighted mean are independent, with variances `c / Σw` and
-/// `c / Σw·s²`.
-fn corner_covariance(sides: &[Side; 4], corners: &[Vec2; 4], c: f64) -> Option<CornerCovariance> {
+/// `c / Σw·s²`, where `c` is `unit_variance`.
+fn corner_covariance(
+    sides: &[Side; 4],
+    corners: &[Vec2; 4],
+    unit_variance: f64,
+) -> Option<CornerCovariance> {
     // Columns: each side's offset along its normal, then its angle.
     let mut jacobian = CornerCovariance::zeros();
     let mut lines = CornerCovariance::zeros();
     for (k, side) in sides.iter().enumerate() {
-        lines[(2 * k, 2 * k)] = c / side.sum_w;
-        lines[(2 * k + 1, 2 * k + 1)] = c / side.sum_ws2;
+        lines[(2 * k, 2 * k)] = unit_variance / side.sum_w;
+        lines[(2 * k + 1, 2 * k + 1)] = unit_variance / side.sum_ws2;
     }
-    let normal = |line: &Line| Vector2::new(-line.direction.y as f64, line.direction.x as f64);
+    let normal =
+        |line: &Line| Vector2::new(-f64::from(line.direction.y), f64::from(line.direction.x));
     for (i, &corner) in corners.iter().enumerate() {
         let (a, b) = ((i + 3) % 4, i);
         let (la, lb) = (&sides[a].line, &sides[b].line);
@@ -279,8 +281,8 @@ fn corner_covariance(sides: &[Side; 4], corners: &[Vec2; 4], c: f64) -> Option<C
         // A side shifted by `δd` and turned by `δφ` moves `δd + s·δφ` along its normal at a point
         // `s` along it, and the corner moves to satisfy both sides' moves.
         let inverse = Matrix2::new(na.x, na.y, nb.x, nb.y).try_inverse()?;
-        let sa = la.direction.dot(corner - la.point) as f64;
-        let sb = lb.direction.dot(corner - lb.point) as f64;
+        let sa = f64::from(la.direction.dot(corner - la.point));
+        let sb = f64::from(lb.direction.dot(corner - lb.point));
         for row in 0..2 {
             jacobian[(2 * i + row, 2 * a)] = inverse[(row, 0)];
             jacobian[(2 * i + row, 2 * a + 1)] = inverse[(row, 0)] * sa;
@@ -317,7 +319,8 @@ fn distortion_jacobian(lens: &Lens, p: Vec2) -> Matrix2<f64> {
     const H: f32 = 0.25;
     let dx = lens.distort(p + Vec2::new(H, 0.0)) - lens.distort(p - Vec2::new(H, 0.0));
     let dy = lens.distort(p + Vec2::new(0.0, H)) - lens.distort(p - Vec2::new(0.0, H));
-    Matrix2::new(dx.x as f64, dy.x as f64, dx.y as f64, dy.y as f64) / (2.0 * H as f64)
+    Matrix2::new(f64::from(dx.x), f64::from(dy.x), f64::from(dx.y), f64::from(dy.y))
+        / (2.0 * f64::from(H))
 }
 
 /// Whether a rough outline has a dark inside and a light outside along most of its sides: a
@@ -395,23 +398,26 @@ mod tests {
                 let d = Vec2::new((i % SIZE) as f32, (i / SIZE) as f32) - centre;
                 let (u, v) = (c * d.x + s * d.y, -s * d.x + c * d.y);
                 let outside = u.abs().max(v.abs()) - half;
-                let clean = 40.0 + 160.0 * 0.5 * (1.0 + (outside / 0.8).tanh()) as f64;
+                let clean = 40.0 + 160.0 * 0.5 * f64::from(1.0 + (outside / 0.8).tanh());
                 *value = (clean + 4.0 * normal.sample()).round().clamp(0.0, 255.0) as u8;
             }
-            let image = ImageView::new(&pixels, SIZE, SIZE, SIZE).unwrap();
-            let quad = fit_quad(&image, &start, &search, None, &mut scratch).unwrap();
+            let image =
+                ImageView::new(&pixels, SIZE, SIZE, SIZE).expect("test image fits its buffer");
+            let quad = fit_quad(&image, &start, &search, None, &mut scratch)
+                .expect("noisy square still fits");
             let x = SVector::<f64, 8>::from_fn(|r, _| {
                 let p = quad.corners[r / 2];
-                if r % 2 == 0 { p.x as f64 } else { p.y as f64 }
+                if r % 2 == 0 { f64::from(p.x) } else { f64::from(p.y) }
             });
             sum += x;
             outer += x * x.transpose();
-            predicted += quad.covariance().unwrap()
-                - edge_bias(&quad.corners.map(|p| [p.x as f64, p.y as f64])).unwrap();
+            predicted += quad.covariance().expect("fitted quad has a covariance")
+                - edge_bias(&quad.corners.map(|p| [f64::from(p.x), f64::from(p.y)]))
+                    .expect("fitted quad is convex");
         }
-        let mean = sum / runs as f64;
-        let empirical = (outer - mean * mean.transpose() * runs as f64) / (runs - 1) as f64;
-        let predicted = predicted / runs as f64;
+        let mean = sum / f64::from(runs);
+        let empirical = (outer - mean * mean.transpose() * f64::from(runs)) / f64::from(runs - 1);
+        let predicted = predicted / f64::from(runs);
         for i in 0..8 {
             let ratio = empirical[(i, i)] / predicted[(i, i)];
             assert!((0.7..1.4).contains(&ratio), "coordinate {i}: {empirical} vs {predicted}");
