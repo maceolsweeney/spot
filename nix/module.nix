@@ -62,11 +62,13 @@ in
     networking.firewall.allowedTCPPorts = cfg.ports ++ [ 5801 ];
     services.avahi = {
       enable = true;
-      hostName = "spot";
       openFirewall = true;
-      publish = {
-        enable = true;
-        addresses = true;
+      settings = {
+        server.host-name = "spot";
+        publish = {
+          disable-publishing = false;
+          publish-addresses = true;
+        };
       };
       extraServiceFiles.spot = ''
         <?xml version="1.0" standalone='no'?>

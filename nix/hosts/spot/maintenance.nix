@@ -60,7 +60,7 @@ in
     maintenance_address = maintenanceAddress;
     default_connection = defaultConnection;
   };
-  services.avahi.allowInterfaces = [ interface ];
+  services.avahi.settings.server.allow-interfaces = [ interface ];
   time.timeZone = "America/Los_Angeles";
   services.timesyncd.enable = true;
   services.openssh = {
