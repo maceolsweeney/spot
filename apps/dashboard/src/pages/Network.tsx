@@ -48,6 +48,10 @@ function SettingsForm({ settings }: { settings: Settings }) {
 								<Input
 									id={field.name}
 									name={field.name}
+									autoComplete="off"
+									data-1p-ignore
+									data-bwignore="true"
+									data-lpignore="true"
 									inputMode="numeric"
 									value={field.state.value}
 									onBlur={field.handleBlur}
@@ -70,6 +74,10 @@ function SettingsForm({ settings }: { settings: Settings }) {
 								<Input
 									id={field.name}
 									name={field.name}
+									autoComplete="off"
+									data-1p-ignore
+									data-bwignore="true"
+									data-lpignore="true"
 									placeholder="Robot address from the team number"
 									value={field.state.value}
 									onBlur={field.handleBlur}
@@ -158,6 +166,10 @@ function EthernetForm({
 									<Input
 										id={field.name}
 										name={field.name}
+										autoComplete="off"
+										data-1p-ignore
+										data-bwignore="true"
+										data-lpignore="true"
 										placeholder="10.5.81.12"
 										value={field.state.value}
 										onBlur={field.handleBlur}

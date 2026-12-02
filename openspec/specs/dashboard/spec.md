@@ -9,6 +9,7 @@ The web dashboard served by Spot, which covers everything needed to bring up, tu
 ### Requirement: Complete bring-up
 
 The dashboard SHALL cover camera assignment, tuning, calibration, mount checks, config, network settings, system health, recording review, and docs, so bring-up needs no other tools.
+The dashboard SHALL opt out of browser and supported password manager autofill for camera names and serials, network settings, calibration board dimensions, and the TOML paste field.
 
 #### Scenario: New robot
 
@@ -38,6 +39,7 @@ The dashboard SHALL show a camera grid with tag overlays, and a 3D field view sh
 ### Requirement: Camera tuning
 
 The dashboard SHALL let users assign connected devices to camera names, and set each camera's mode, exposure, and gain while watching its live view and detections table.
+The camera name field SHALL suggest names from the camera configuration.
 For supported exposure and gain controls, the dashboard SHALL offer both a slider and an exact number field that respects the camera's range and step.
 
 #### Scenario: Adding a camera

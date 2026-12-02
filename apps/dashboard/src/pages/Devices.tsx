@@ -70,6 +70,10 @@ function Assign({
 						name={field.name}
 						aria-label="Camera name"
 						placeholder="Camera name"
+						autoComplete="off"
+						data-1p-ignore
+						data-bwignore="true"
+						data-lpignore="true"
 						list="camera-names"
 						value={field.state.value}
 						onBlur={field.handleBlur}
@@ -138,6 +142,10 @@ function SetSerial({ device: d }: { device: DeviceStatus }) {
 									name={field.name}
 									aria-label="New serial"
 									placeholder="FRONT"
+									autoComplete="off"
+									data-1p-ignore
+									data-bwignore="true"
+									data-lpignore="true"
 									maxLength={48}
 									value={field.state.value}
 									onBlur={field.handleBlur}

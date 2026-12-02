@@ -73,6 +73,10 @@ function BoardForm({ settings }: { settings: Settings }) {
 						<Input
 							id={field.name}
 							name={field.name}
+							autoComplete="off"
+							data-1p-ignore
+							data-bwignore="true"
+							data-lpignore="true"
 							inputMode={inputMode}
 							value={field.state.value}
 							onBlur={field.handleBlur}

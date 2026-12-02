@@ -108,6 +108,10 @@ function Paste({ robot, edit }: { robot: Json | undefined; edit: ReturnType<type
 				Replace the config with TOML. It's saved as overrides, so discarding them returns to the robot config.
 			</p>
 			<Textarea
+				autoComplete="off"
+				data-1p-ignore
+				data-bwignore="true"
+				data-lpignore="true"
 				value={text}
 				onChange={(e) => {
 					setText(e.target.value);
