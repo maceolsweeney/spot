@@ -41,11 +41,17 @@ The Jetson SHALL be reachable as `spot.local` over mDNS and at the fixed mainten
 ### Requirement: Service ports
 
 The dashboard SHALL be served on ports 80 and 5800, with the HTTP API at `/api/` and the docs at `/docs/`, and live views SHALL be served over a Foxglove WebSocket on port 5801.
+Both services SHALL accept IPv4 and IPv6 connections.
 
 #### Scenario: Opening the dashboard
 
 - **WHEN** a browser opens `http://spot.local/`
 - **THEN** the dashboard loads
+
+#### Scenario: Direct Ethernet without DHCP
+
+- **WHEN** a laptop is connected directly to Spot without a DHCP server or a manually configured IPv4 address
+- **THEN** it can open `http://spot.local/` and use the live views over IPv6 link-local
 
 ### Requirement: No access control
 

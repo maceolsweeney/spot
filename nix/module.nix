@@ -108,7 +108,7 @@ in
           ]
           ++ lib.concatMap (port: [
             "--listen"
-            "0.0.0.0:${toString port}"
+            "[::]:${toString port}"
           ]) cfg.ports
           ++ lib.optional cfg.release "--release"
           ++ lib.optionals (cfg.revision != null) [

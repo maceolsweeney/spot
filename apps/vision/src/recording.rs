@@ -245,7 +245,7 @@ impl Recorder {
             .name("Spot")
             .context(&self.context)
             .message_backlog_size(WEBSOCKET_BACKLOG)
-            .bind("0.0.0.0", WEBSOCKET_PORT)
+            .bind("[::]", WEBSOCKET_PORT)
             .start()
             .await?;
         Ok(())

@@ -39,7 +39,7 @@ enum Command {
         #[arg(long, default_value = "/var/lib/spot-vision")]
         state_dir: PathBuf,
         /// Address to serve HTTP on; repeat to listen on several.
-        #[arg(long, default_value = "0.0.0.0:5800")]
+        #[arg(long, default_value = "[::]:5800")]
         listen: Vec<SocketAddr>,
         /// Built dashboard to serve at `/`.
         #[arg(long)]
