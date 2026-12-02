@@ -1,3 +1,4 @@
+{ pkgs, ... }:
 let
   interface = "br0";
   maintenanceAddress = "10.5.81.11/24";
@@ -26,6 +27,9 @@ in
         address1 = maintenanceAddress;
         never-default = false;
         ignore-auto-dns = false;
+        # Always add a 169.254.x.y address so a laptop cabled directly to Spot, without DHCP,
+        # reaches it over IPv4 as well as IPv6. 3 is "enabled"; keyfiles store this as a number.
+        link-local = 3;
       };
       ipv6 = {
         method = "link-local";
@@ -61,6 +65,12 @@ in
     default_connection = defaultConnection;
   };
   services.avahi.settings.server.allow-interfaces = [ interface ];
+  # Avahi normally hides link-local addresses whenever a routable one exists, and the
+  # maintenance address always does. Advertise them anyway so spot.local works over IPv4
+  # and IPv6 on a direct cable.
+  services.avahi.package = pkgs.avahi.overrideAttrs (previous: {
+    patches = previous.patches or [ ] ++ [ ./avahi-publish-link-local.patch ];
+  });
   time.timeZone = "America/Los_Angeles";
   services.timesyncd.enable = true;
   services.openssh = {

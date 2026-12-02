@@ -32,6 +32,7 @@ The vision service SHALL be restarted automatically if it crashes or stops respo
 ### Requirement: Stable addresses
 
 The Jetson SHALL be reachable as `spot.local` over mDNS and at the fixed maintenance address `10.5.81.11/24`, whatever its other network settings, from either Ethernet port.
+It SHALL also always have IPv4 (`169.254.0.0/16`) and IPv6 (`fe80::/64`) link-local addresses, and `spot.local` SHALL resolve to them as well as to its other addresses.
 
 #### Scenario: Unknown DHCP address
 
@@ -51,7 +52,7 @@ Both services SHALL accept IPv4 and IPv6 connections.
 #### Scenario: Direct Ethernet without DHCP
 
 - **WHEN** a laptop is connected directly to Spot without a DHCP server or a manually configured IPv4 address
-- **THEN** it can open `http://spot.local/` and use the live views over IPv6 link-local
+- **THEN** it can open `http://spot.local/` and use the live views over IPv4 or IPv6 link-local
 
 ### Requirement: No access control
 
