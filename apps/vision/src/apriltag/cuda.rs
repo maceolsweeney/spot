@@ -208,10 +208,10 @@ mod tests {
                 let mut cpu = Cpu::default();
                 cpu.run(&ImageView::new(&pixels, w, h, w).unwrap(), &levels, 3, 20, 6);
                 let mut gpu = Gpu::new(w, h, 3, 20, 6, &levels).unwrap();
-                let mut frame = Frame::new(pixels.len()).unwrap();
+                let mut frame = Frame::new(pixels.len()).expect("pinned frame allocates");
                 frame.copy_from_slice(&pixels);
                 for (input, image) in [("uploaded", &pixels[..]), ("in place", &frame[..])] {
-                    gpu.run(image).unwrap();
+                    gpu.run(image).unwrap_or_else(|e| panic!("{name} {input}: {e}"));
                     for k in 0..levels.len() {
                         let differing = cpu.masks.levels[k]
                             .iter()

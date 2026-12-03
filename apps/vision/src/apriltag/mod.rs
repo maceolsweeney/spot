@@ -124,6 +124,7 @@ impl Detector {
         &mut self.frame
     }
 
+    /// The last frame decoded into `frame_mut`.
     pub fn frame(&self) -> &[u8] {
         &self.frame
     }
