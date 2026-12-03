@@ -7,17 +7,13 @@ use zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
 
 pub fn dimensions(jpeg: &[u8]) -> anyhow::Result<(u32, u32)> {
-    let mut decoder = JpegDecoder::new(ZCursor::new(jpeg));
-    decoder.decode_headers()?;
-    let info = decoder.info().ok_or_else(|| anyhow::anyhow!("missing JPEG header"))?;
-    Ok((info.width.into(), info.height.into()))
+    Jpeg::new(jpeg).map(|jpeg| jpeg.size())
 }
 
 /// A JPEG with its header parsed once, for its size and then its grayscale.
 pub struct Jpeg<'a> {
     decoder: JpegDecoder<ZCursor<&'a [u8]>>,
-    pub width: u32,
-    pub height: u32,
+    size: (u32, u32),
 }
 
 impl<'a> Jpeg<'a> {
@@ -26,12 +22,16 @@ impl<'a> Jpeg<'a> {
         let mut decoder = JpegDecoder::new_with_options(ZCursor::new(jpeg), options);
         decoder.decode_headers()?;
         let info = decoder.info().ok_or_else(|| anyhow::anyhow!("missing JPEG header"))?;
-        Ok(Self { decoder, width: info.width.into(), height: info.height.into() })
+        Ok(Self { decoder, size: (info.width.into(), info.height.into()) })
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        self.size
     }
 
     /// Decodes grayscale into `out`, which must be exactly one frame.
     pub fn decode_into(mut self, out: &mut [u8]) -> anyhow::Result<()> {
-        let size = self.width as usize * self.height as usize;
+        let size = self.size.0 as usize * self.size.1 as usize;
         anyhow::ensure!(size == out.len(), "JPEG is {size} bytes of gray, expected {}", out.len());
         self.decoder.decode_into(out)?;
         Ok(())

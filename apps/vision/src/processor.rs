@@ -76,7 +76,7 @@ impl Processor {
         let jpeg = decode::Jpeg::new(jpeg)?;
         let header = start.elapsed();
 
-        let size = (jpeg.width, jpeg.height);
+        let size = jpeg.size();
         let calibration = processing.calibration.as_ref();
         let built = match &mut self.detector {
             Some(built) if built.size == size && built.calibration.as_ref() == calibration => built,
@@ -244,6 +244,22 @@ mod tests {
                 estimate.primary.error < case["max_reprojection_error_px"].as_f64().unwrap(),
                 "{name}"
             );
+        }
+    }
+
+    /// Each frame must fully overwrite the detector's reused frame buffer.
+    #[test]
+    fn reused_processor_matches_a_fresh_one() {
+        let processing = processing(false);
+        let mut reused = Processor::default();
+        for image in ["multi.jpg", "blank.jpg", "center.jpg", "periphery.jpg", "multi.jpg"] {
+            let jpeg = std::fs::read(format!("{DIR}/{image}")).expect("fixture exists");
+            let got = reused.process(&jpeg, &processing).expect("reused processor runs");
+            let want = process(image, &processing);
+            let tags = |p: &Processed| -> Vec<(u32, [[f64; 2]; 4])> {
+                p.detections.iter().map(|t| (t.id, t.corners)).collect()
+            };
+            assert_eq!(tags(&got), tags(&want), "{image}");
         }
     }
 

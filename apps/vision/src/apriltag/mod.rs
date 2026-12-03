@@ -133,9 +133,9 @@ impl Detector {
     pub fn detect_frame(&mut self) -> anyhow::Result<Vec<Tag>> {
         // Moved out so `detect` can borrow the detector mutably.
         let frame = std::mem::take(&mut self.frame);
-        let tags = ImageView::new(&frame, self.width, self.height, self.width)
-            .ok_or_else(|| anyhow::anyhow!("frame size mismatch"))
-            .and_then(|view| self.detect(&view));
+        let view = ImageView::new(&frame, self.width, self.height, self.width)
+            .expect("frame is allocated at the detector's size");
+        let tags = self.detect(&view);
         self.frame = frame;
         tags
     }

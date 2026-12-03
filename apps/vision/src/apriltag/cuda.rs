@@ -58,7 +58,7 @@ impl Frame {
         let mut error = [0 as c_char; 256];
         // SAFETY: the error buffer outlives the call, and its length is passed.
         let ptr = unsafe { spot_frame_new(len, error.as_mut_ptr(), 255) };
-        anyhow::ensure!(!ptr.is_null(), "GPU frame: {}", message(&error));
+        anyhow::ensure!(!ptr.is_null(), "GPU frame of {len} bytes: {}", message(&error));
         Ok(Self { ptr, len })
     }
 }
