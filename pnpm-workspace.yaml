@@ -2,6 +2,9 @@ packages:
   - apps/*
   - packages/*
 
+minimumReleaseAgeExclude:
+  - '@team581/*'
+
 # VSIX packaging does not sign extensions; skip the optional signing binary setup.
 allowBuilds:
   # Astryx postinstall scripts only suggest running `astryx init`.
