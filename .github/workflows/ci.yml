@@ -85,6 +85,9 @@ jobs:
           access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           signing-key: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
+      - name: Garbage collect the Nix cache
+        if: ${{ github.event_name == 'push' && github.ref_name == github.event.repository.default_branch }}
+        run: sudo "$(command -v nix-store)" --gc
       - name: Stop Nix before unmounting the cache
         if: ${{ always() && steps.nix.outcome == 'success' }}
         run: sudo systemctl stop nix-daemon.socket determinate-nixd.socket nix-daemon.service
