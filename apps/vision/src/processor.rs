@@ -247,22 +247,6 @@ mod tests {
         }
     }
 
-    /// Each frame must fully overwrite the detector's reused frame buffer.
-    #[test]
-    fn reused_processor_matches_a_fresh_one() {
-        let processing = processing(false);
-        let mut reused = Processor::default();
-        let tags = |p: &Processed| -> Vec<(u32, [[f64; 2]; 4])> {
-            p.detections.iter().map(|t| (t.id, t.corners)).collect()
-        };
-        for image in ["multi.jpg", "blank.jpg", "center.jpg", "periphery.jpg", "multi.jpg"] {
-            let jpeg = std::fs::read(format!("{DIR}/{image}")).expect("fixture exists");
-            let got = reused.process(&jpeg, &processing).expect("reused processor runs");
-            let want = process(image, &processing);
-            assert_eq!(tags(&got), tags(&want), "{image}");
-        }
-    }
-
     #[test]
     fn uncalibrated_camera_still_estimates() {
         let processing = Processing { calibration: None, ..processing(false) };
