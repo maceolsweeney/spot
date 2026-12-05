@@ -31,7 +31,10 @@ impl<'a> Jpeg<'a> {
 
     /// Decodes grayscale into `out`, which must be exactly one frame.
     pub fn decode_into(mut self, out: &mut [u8]) -> anyhow::Result<()> {
-        let size = self.size.0 as usize * self.size.1 as usize;
+        let size = self
+            .decoder
+            .output_buffer_size()
+            .ok_or_else(|| anyhow::anyhow!("JPEG size overflows"))?;
         anyhow::ensure!(size == out.len(), "JPEG is {size} bytes of gray, expected {}", out.len());
         self.decoder.decode_into(out)?;
         Ok(())
